@@ -1,0 +1,123 @@
+import { useEffect, useState } from 'react'
+import type { Session } from '@supabase/supabase-js'
+import { supabase } from './supabase'
+import type { Role } from './types'
+import { useLaunches } from './lib/useLaunches'
+import Login from './pages/Login'
+import Dashboard from './pages/Dashboard'
+import Launches from './pages/Launches'
+import Team from './pages/Team'
+import { Icon } from './components/Icon'
+
+type Tab = 'dashboard' | 'launches' | 'team'
+const TABS: { id: Tab; label: string; icon: Parameters<typeof Icon>[0]['name'] }[] = [
+  { id: 'dashboard', label: 'Дашборд', icon: 'chart' },
+  { id: 'launches', label: 'Запуски', icon: 'table' },
+  { id: 'team', label: 'Команда', icon: 'users' },
+]
+
+function readTab(): Tab {
+  const h = window.location.hash.replace('#', '')
+  return (TABS.find(t => t.id === h)?.id ?? 'dashboard') as Tab
+}
+
+export default function App() {
+  const [session, setSession] = useState<Session | null>(null)
+  const [ready, setReady] = useState(false)
+  const [role, setRole] = useState<Role | null | undefined>(undefined)
+  const [tab, setTab] = useState<Tab>(readTab)
+
+  useEffect(() => {
+    supabase.auth.getSession().then(({ data }) => {
+      setSession(data.session)
+      setReady(true)
+    })
+    const { data: sub } = supabase.auth.onAuthStateChange((_e, s) => setSession(s))
+    const onHash = () => setTab(readTab())
+    window.addEventListener('hashchange', onHash)
+    return () => {
+      sub.subscription.unsubscribe()
+      window.removeEventListener('hashchange', onHash)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!session) {
+      setRole(undefined)
+      return
+    }
+    supabase.rpc('my_role').then(({ data }) => setRole((data as Role | null) ?? null))
+  }, [session])
+
+  const data = useLaunches(!!session && !!role)
+
+  if (!ready) return <div className="splash"><div className="spinner" /></div>
+  if (!session) return <Login />
+  if (role === undefined) return <div className="splash"><div className="spinner" /></div>
+
+  const go = (t: Tab) => {
+    window.location.hash = t
+    setTab(t)
+    window.scrollTo({ top: 0 })
+  }
+  const email = session.user.email ?? ''
+
+  return (
+    <div className="app">
+      <header className="topbar">
+        <div className="brand">
+          <span className="logo">K</span>
+          <div className="brand-text">
+            <strong>Карабас</strong>
+            <span>Запуски РК · 2026</span>
+          </div>
+        </div>
+        <nav className="tabs" aria-label="Розділи">
+          {TABS.map(t => (
+            <button key={t.id} className={'tab' + (tab === t.id ? ' active' : '')} onClick={() => go(t.id)}>
+              <Icon name={t.icon} />
+              {t.label}
+            </button>
+          ))}
+        </nav>
+        <div className="user">
+          <span className="user-email" title={email}>{email}</span>
+          {role && <span className={'role-badge role-' + role}>{roleLabel(role)}</span>}
+          <button className="btn ghost icon-only" title="Вийти" aria-label="Вийти" onClick={() => supabase.auth.signOut()}>
+            <Icon name="logout" />
+          </button>
+        </div>
+      </header>
+
+      <main className="content">
+        {role === null ? (
+          <div className="empty-state card">
+            <h2>Немає доступу до робочого простору</h2>
+            <p>Ви увійшли як <b>{email}</b>, але вас ще не додали до команди. Попросіть власника простору запросити цей email у розділі «Команда», після чого вийдіть і зареєструйтесь/увійдіть знову.</p>
+          </div>
+        ) : data.error ? (
+          <div className="empty-state card"><h2>Помилка завантаження</h2><p>{data.error}</p><button className="btn" onClick={data.reload}>Спробувати ще</button></div>
+        ) : tab === 'dashboard' ? (
+          <Dashboard rows={data.rows} loading={data.loading} onOpenLaunches={() => go('launches')} />
+        ) : tab === 'launches' ? (
+          <Launches {...data} canEdit={role === 'owner' || role === 'editor'} />
+        ) : (
+          <Team role={role} myId={session.user.id} />
+        )}
+      </main>
+
+      <nav className="bottom-nav" aria-label="Розділи">
+        {TABS.map(t => (
+          <button key={t.id} className={tab === t.id ? 'active' : ''} onClick={() => go(t.id)}>
+            <Icon name={t.icon} />
+            <span>{t.label}</span>
+          </button>
+        ))}
+      </nav>
+    </div>
+  )
+}
+
+export function roleLabel(r: Role) {
+  return r === 'owner' ? 'Власник' : r === 'editor' ? 'Редактор' : 'Перегляд'
+}

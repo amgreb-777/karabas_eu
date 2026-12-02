@@ -1,0 +1,1 @@
+{"root":["./src/App.tsx","./src/main.tsx","./src/supabase.ts","./src/types.ts","./src/components/Charts.tsx","./src/components/Icon.tsx","./src/components/LaunchEditor.tsx","./src/lib/format.ts","./src/lib/useLaunches.ts","./src/pages/Dashboard.tsx","./src/pages/Launches.tsx","./src/pages/Login.tsx","./src/pages/Team.tsx"],"version":"5.9.3"}
