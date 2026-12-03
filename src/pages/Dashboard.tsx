@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import type { Launch } from '../types'
 import { BarList, ColumnChart, Meter, StackedColumnChart, type Datum, type StackDatum } from '../components/Charts'
-import { daysUntil, fmtDate, fmtDateTime, fmtNum, fmtUsd, launchNo, monthKey, needsReport, monthLabel, todayISO } from '../lib/format'
+import { daysUntil, fmtDate, fmtDateTime, fmtNum, fmtUsd, launchNo, monthKey, needsReport, monthLabel, TEATR_SOURCE, todayISO } from '../lib/format'
 import type { LaunchesIntent } from './Launches'
 import { Icon } from '../components/Icon'
 import { BUDGET_CATEGORIES, budgetCategory } from '../lib/budget'
@@ -17,7 +17,8 @@ function group(rows: Launch[], key: (l: Launch) => string | null, val: (l: Launc
 }
 
 const PREFS_KEY = 'dashboard-prefs'
-type Filters = { yearSel: string; month: string; type: string; city: string | null }
+type Src = '' | 'main' | 'teatr'
+type Filters = { yearSel: string; month: string; type: string; city: string | null; src: Src }
 function loadPrefs(): Partial<Filters> {
   try {
     return JSON.parse(localStorage.getItem(PREFS_KEY) || '{}')
@@ -26,9 +27,12 @@ function loadPrefs(): Partial<Filters> {
   }
 }
 
-export default function Dashboard({ rows: allRows, loading, onOpenLaunches }: { rows: Launch[]; loading: boolean; onOpenLaunches: (intent?: LaunchesIntent) => void }) {
-  const years = useMemo(() => [...new Set(allRows.map(r => r.year))].sort((a, b) => b - a), [allRows])
+export default function Dashboard({ rows: rawRows, loading, onOpenLaunches }: { rows: Launch[]; loading: boolean; onOpenLaunches: (intent?: LaunchesIntent) => void }) {
   const prefs = useMemo(loadPrefs, [])
+  // Таблиця-джерело: основна / додаткова teatr.org — звужує всі блоки дашборду
+  const [src, setSrc] = useState<Src>(prefs.src ?? '')
+  const allRows = useMemo(() => (src ? rawRows.filter(r => (r.source === TEATR_SOURCE) === (src === 'teatr')) : rawRows), [rawRows, src])
+  const years = useMemo(() => [...new Set(allRows.map(r => r.year))].sort((a, b) => b - a), [allRows])
   const [yearSel, setYearSel] = useState<string>(prefs.yearSel ?? 'auto')
   const year = yearSel === 'auto' ? String(years[0] ?? '') : yearSel
   const rows = useMemo(() => (year ? allRows.filter(r => String(r.year) === year) : allRows), [allRows, year])
@@ -41,9 +45,9 @@ export default function Dashboard({ rows: allRows, loading, onOpenLaunches }: { 
   // Фільтри зберігаються між переходами на інші вкладки
   useEffect(() => {
     try {
-      localStorage.setItem(PREFS_KEY, JSON.stringify({ yearSel, month, type, city }))
+      localStorage.setItem(PREFS_KEY, JSON.stringify({ yearSel, month, type, city, src }))
     } catch { /* ignore */ }
-  }, [yearSel, month, type, city])
+  }, [yearSel, month, type, city, src])
 
   useEffect(() => {
     if (!undo) return
@@ -52,15 +56,15 @@ export default function Dashboard({ rows: allRows, loading, onOpenLaunches }: { 
   }, [undo])
 
   const resetFilters = () => {
-    setUndo({ yearSel, month, type, city })
-    setMonth(''); setType(''); setCity(null)
+    setUndo({ yearSel, month, type, city, src })
+    setMonth(''); setType(''); setCity(null); setSrc('')
   }
   const restoreFilters = () => {
     if (!undo) return
-    setYearSel(undo.yearSel); setMonth(undo.month); setType(undo.type); setCity(undo.city)
+    setYearSel(undo.yearSel); setMonth(undo.month); setType(undo.type); setCity(undo.city); setSrc(undo.src)
     setUndo(null)
   }
-  const lastSync = useMemo(() => allRows.reduce<string | null>((m, r) => (r.spent_synced_at && (!m || r.spent_synced_at > m) ? r.spent_synced_at : m), null), [allRows])
+  const lastSync = useMemo(() => rawRows.reduce<string | null>((m, r) => (r.spent_synced_at && (!m || r.spent_synced_at > m) ? r.spent_synced_at : m), null), [rawRows])
 
   const types = useMemo(() => [...new Set(rows.map(r => r.campaign_type).filter(Boolean) as string[])].sort(), [rows])
   const months = useMemo(() => [...new Set(rows.map(r => monthKey(r.event_date)).filter(Boolean) as string[])].sort(), [rows])
@@ -68,9 +72,10 @@ export default function Dashboard({ rows: allRows, loading, onOpenLaunches }: { 
   // Збережений фільтр, якого вже немає в даних (інший рік, перейменований тип), не повинен «зависати»
   useEffect(() => {
     if (!allRows.length) return
+    if (yearSel && yearSel !== 'auto' && !years.includes(Number(yearSel))) setYearSel('auto')
     if (month && !months.includes(month)) setMonth('')
     if (type && !types.includes(type)) setType('')
-  }, [allRows.length, months, types, month, type])
+  }, [allRows.length, months, types, month, type, years, yearSel])
 
   const base = useMemo(() => rows.filter(r => (!type || r.campaign_type === type) && (!city || r.city === city)), [rows, type, city])
   const scoped = useMemo(() => base.filter(r => !month || monthKey(r.event_date) === month), [base, month])
@@ -171,7 +176,7 @@ export default function Dashboard({ rows: allRows, loading, onOpenLaunches }: { 
       if (r.campaign_type) e.types.add(r.campaign_type)
       agg.set(k, e)
     }
-    const data: Datum[] = BUDGET_CATEGORIES.filter(c => c.key !== 'other' || agg.get('other')?.sum)
+    const data: Datum[] = BUDGET_CATEGORIES.filter(c => agg.get(c.key)?.sum)
       .map(c => {
         const e = agg.get(c.key)
         const share = total && e ? ((e.sum / total) * 100).toFixed(1).replace('.', ',') : '0'
@@ -211,15 +216,15 @@ export default function Dashboard({ rows: allRows, loading, onOpenLaunches }: { 
     [allRows, today],
   )
 
-  if (loading && !allRows.length) return <div className="splash inline"><div className="spinner" /></div>
+  if (loading && !rawRows.length) return <div className="splash inline"><div className="spinner" /></div>
 
-  const filtersOn = month || type || city
+  const filtersOn = month || type || city || src
   return (
     <div className="page dashboard">
       <div className="page-head">
         <div>
           <h1>Дашборд запусків</h1>
-          <p className="muted">Огляд рекламних кампаній Карабас {year ? `· таблиця ${year} року` : '· усі роки'}</p>
+          <p className="muted">Огляд рекламних кампаній Карабас {year ? `· ${year} рік` : '· усі роки'}{src === 'teatr' ? ' · таблиця teatr.org' : src === 'main' ? ' · основна таблиця' : ''}</p>
         </div>
         <p className="live-status muted small" role="status">
           {loading ? <><span className="spinner tiny" aria-hidden="true" />Оновлення даних…</> : <><span className="live-dot" aria-hidden="true" />Оновлюється наживо</>}
@@ -248,6 +253,14 @@ export default function Dashboard({ rows: allRows, loading, onOpenLaunches }: { 
             {types.map(t => <option key={t} value={t}>{t}</option>)}
           </select>
         </label>
+        <label className="select-wrap">
+          <Icon name="table" size={16} />
+          <select value={src} onChange={e => setSrc(e.target.value as Src)} aria-label="Таблиця">
+            <option value="">Усі таблиці</option>
+            <option value="main">Основна таблиця</option>
+            <option value="teatr">teatr.org (додаткова)</option>
+          </select>
+        </label>
         {city && (
           <button className="chip" onClick={() => setCity(null)}>{city}<Icon name="close" size={14} /></button>
         )}
@@ -259,10 +272,10 @@ export default function Dashboard({ rows: allRows, loading, onOpenLaunches }: { 
         <span className="filter-hint muted small">Клік по стовпчику чи рядку графіка теж фільтрує</span>
       </div>
 
-      {allRows.length > 0 && scoped.length === 0 && (
+      {rawRows.length > 0 && scoped.length === 0 && (
         <div className="card empty-filter" role="status">
           <b>За обраними фільтрами запусків немає.</b>
-          <span className="muted">Спробуйте інший місяць чи тип РК або скиньте фільтри.</span>
+          <span className="muted">Спробуйте іншу таблицю, місяць чи тип РК або скиньте фільтри.</span>
           {filtersOn && <button className="btn small" onClick={resetFilters}>Скинути фільтри</button>}
         </div>
       )}
