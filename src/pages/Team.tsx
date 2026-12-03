@@ -1,36 +1,87 @@
 import { useEffect, useState } from 'react'
+import { FunctionsHttpError } from '@supabase/supabase-js'
 import { supabase } from '../supabase'
-import type { Invite, Member, Role } from '../types'
+import type { Member, Role } from '../types'
 import { roleLabel } from '../App'
 import { Icon } from '../components/Icon'
 
-export default function Team({ role, myId }: { role: Role; myId: string }) {
+interface Credentials {
+  email: string
+  password: string
+  name?: string | null
+  isReset?: boolean
+}
+
+async function callAdmin(body: Record<string, unknown>) {
+  const { data, error } = await supabase.functions.invoke('admin-users', { body })
+  if (error) {
+    let msg = error.message
+    if (error instanceof FunctionsHttpError) {
+      try {
+        msg = (await error.context.json()).error ?? msg
+      } catch { /* ignore */ }
+    }
+    throw new Error(msg)
+  }
+  return data
+}
+
+export function inviteText(c: Credentials) {
+  const url = window.location.origin
+  return [
+    c.isReset ? 'Новий тимчасовий пароль до робочого простору «Карабас · Запуски РК»' : `${c.name ? c.name + ', з' : 'З'}апрошую до робочого простору «Карабас · Запуски РК»`,
+    '',
+    `Посилання: ${url}`,
+    `Логін: ${c.email}`,
+    `Тимчасовий пароль: ${c.password}`,
+    '',
+    'Після входу система попросить придумати власний пароль.',
+  ].join('\n')
+}
+
+export default function Team({ role, myId, onChangePassword }: { role: Role; myId: string; onChangePassword: () => void }) {
   const [members, setMembers] = useState<Member[]>([])
-  const [invites, setInvites] = useState<Invite[]>([])
   const [email, setEmail] = useState('')
+  const [name, setName] = useState('')
   const [newRole, setNewRole] = useState<Role>('editor')
+  const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
+  const [creds, setCreds] = useState<Credentials | null>(null)
   const isOwner = role === 'owner'
 
   async function load() {
-    const [m, i] = await Promise.all([
-      supabase.from('workspace_members').select('*').order('created_at'),
-      supabase.from('workspace_invites').select('*').order('created_at'),
-    ])
-    setMembers((m.data as Member[]) ?? [])
-    setInvites((i.data as Invite[]) ?? [])
+    const { data } = await supabase.from('workspace_members').select('*').order('created_at')
+    setMembers((data as Member[]) ?? [])
   }
   useEffect(() => {
     load()
   }, [])
 
-  async function invite(e: React.FormEvent) {
+  async function create(e: React.FormEvent) {
     e.preventDefault()
     setErr(null)
-    const { error } = await supabase.from('workspace_invites').insert({ email: email.trim().toLowerCase(), role: newRole, invited_by: myId })
-    if (error) return setErr(error.message)
-    setEmail('')
-    load()
+    setBusy(true)
+    try {
+      const res = await callAdmin({ action: 'create', email, role: newRole, full_name: name })
+      setCreds({ email: res.email, password: res.password, name: name.trim() || null })
+      setEmail('')
+      setName('')
+      load()
+    } catch (e2) {
+      setErr((e2 as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+  async function reset(m: Member) {
+    if (!confirm(`Видати новий тимчасовий пароль для ${m.email}? Старий пароль перестане діяти.`)) return
+    setErr(null)
+    try {
+      const res = await callAdmin({ action: 'reset', user_id: m.user_id })
+      setCreds({ email: res.email, password: res.password, name: m.full_name, isReset: true })
+    } catch (e2) {
+      setErr((e2 as Error).message)
+    }
   }
   async function changeRole(m: Member, r: Role) {
     const { error } = await supabase.from('workspace_members').update({ role: r }).eq('user_id', m.user_id)
@@ -38,14 +89,14 @@ export default function Team({ role, myId }: { role: Role; myId: string }) {
     load()
   }
   async function removeMember(m: Member) {
-    if (!confirm(`Видалити ${m.email} з команди?`)) return
-    const { error } = await supabase.from('workspace_members').delete().eq('user_id', m.user_id)
-    if (error) setErr(error.message)
-    load()
-  }
-  async function cancelInvite(i: Invite) {
-    await supabase.from('workspace_invites').delete().eq('email', i.email)
-    load()
+    if (!confirm(`Видалити ${m.email}? Людина втратить доступ, акаунт буде видалено.`)) return
+    setErr(null)
+    try {
+      await callAdmin({ action: 'delete', user_id: m.user_id })
+      load()
+    } catch (e2) {
+      setErr((e2 as Error).message)
+    }
   }
 
   return (
@@ -55,44 +106,48 @@ export default function Team({ role, myId }: { role: Role; myId: string }) {
           <h1>Команда</h1>
           <p className="muted">Хто має доступ до робочого простору запусків.</p>
         </div>
+        <button className="btn" onClick={onChangePassword}><Icon name="key" />Змінити мій пароль</button>
       </div>
 
       {isOwner && (
-        <form className="card invite-form" onSubmit={invite}>
-          <h3>Запросити колегу</h3>
-          <p className="muted small">Додайте email — після реєстрації з цією адресою людина автоматично отримає доступ.</p>
+        <form className="card invite-form" onSubmit={create}>
+          <h3>Додати учасника</h3>
+          <p className="muted small">Система створить акаунт і згенерує тимчасовий пароль. Надішліть запрошення будь-яким месенджером — листи на пошту не надсилаються.</p>
           <div className="invite-row">
-            <input type="email" required placeholder="email@karabas.com" value={email} onChange={e => setEmail(e.target.value)} />
-            <select value={newRole} onChange={e => setNewRole(e.target.value as Role)}>
+            <input type="email" required placeholder="Логін (email)" value={email} onChange={e => setEmail(e.target.value)} aria-label="Логін (email)" />
+            <input placeholder="Ім'я (необов'язково)" value={name} onChange={e => setName(e.target.value)} aria-label="Ім'я" />
+            <select value={newRole} onChange={e => setNewRole(e.target.value as Role)} aria-label="Роль">
               <option value="editor">Редактор</option>
               <option value="viewer">Перегляд</option>
               <option value="owner">Власник</option>
             </select>
-            <button className="btn primary"><Icon name="mail" />Запросити</button>
+            <button className="btn primary" disabled={busy}><Icon name="plus" />{busy ? 'Створення…' : 'Створити'}</button>
           </div>
-          {err && <div className="notice err">{err}</div>}
         </form>
       )}
+      {err && <div className="notice err">{err}</div>}
 
       <div className="card">
         <h3>Учасники · {members.length}</h3>
         <ul className="member-list">
           {members.map(m => (
             <li key={m.user_id}>
-              <span className="avatar">{m.email[0]?.toUpperCase()}</span>
+              <span className="avatar">{(m.full_name || m.email)[0]?.toUpperCase()}</span>
               <div className="member-main">
-                <b>{m.email}</b>
+                <b>{m.full_name || m.email}</b>
                 {m.user_id === myId && <span className="muted small"> (ви)</span>}
+                {m.full_name && <div className="muted small">{m.email}</div>}
               </div>
               {isOwner && m.user_id !== myId ? (
-                <>
-                  <select value={m.role} onChange={e => changeRole(m, e.target.value as Role)}>
+                <div className="member-actions">
+                  <select value={m.role} onChange={e => changeRole(m, e.target.value as Role)} aria-label="Роль">
                     <option value="owner">Власник</option>
                     <option value="editor">Редактор</option>
                     <option value="viewer">Перегляд</option>
                   </select>
-                  <button className="btn ghost icon-only" title="Видалити" aria-label="Видалити" onClick={() => removeMember(m)}><Icon name="trash" /></button>
-                </>
+                  <button className="btn ghost icon-only" title="Новий тимчасовий пароль" aria-label="Новий тимчасовий пароль" onClick={() => reset(m)}><Icon name="key" /></button>
+                  <button className="btn ghost icon-only danger" title="Видалити" aria-label="Видалити" onClick={() => removeMember(m)}><Icon name="trash" /></button>
+                </div>
               ) : (
                 <span className={'role-badge role-' + m.role}>{roleLabel(m.role)}</span>
               )}
@@ -101,24 +156,41 @@ export default function Team({ role, myId }: { role: Role; myId: string }) {
         </ul>
       </div>
 
-      {invites.length > 0 && (
-        <div className="card">
-          <h3>Очікують реєстрації · {invites.length}</h3>
-          <ul className="member-list">
-            {invites.map(i => (
-              <li key={i.email}>
-                <span className="avatar pending"><Icon name="mail" size={14} /></span>
-                <div className="member-main"><b>{i.email}</b></div>
-                <span className={'role-badge role-' + i.role}>{roleLabel(i.role)}</span>
-                {isOwner && <button className="btn ghost icon-only" title="Скасувати" aria-label="Скасувати" onClick={() => cancelInvite(i)}><Icon name="close" /></button>}
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
-
       <div className="card muted small roles-help">
         <b>Ролі:</b> Власник — керує командою та даними; Редактор — додає та змінює запуски; Перегляд — лише читає дашборд і таблицю.
+      </div>
+
+      {creds && <CredentialsModal creds={creds} onClose={() => setCreds(null)} />}
+    </div>
+  )
+}
+
+function CredentialsModal({ creds, onClose }: { creds: Credentials; onClose: () => void }) {
+  const [copied, setCopied] = useState(false)
+  const text = inviteText(creds)
+  const canShare = typeof navigator !== 'undefined' && 'share' in navigator
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(text)
+      setCopied(true)
+      setTimeout(() => setCopied(false), 2000)
+    } catch { /* ignore */ }
+  }
+  return (
+    <div className="modal-backdrop">
+      <div className="login card creds" role="dialog" aria-label="Запрошення">
+        <h2>{creds.isReset ? 'Новий тимчасовий пароль' : 'Учасника створено'}</h2>
+        <p className="muted small" style={{ margin: 0 }}>Скопіюйте запрошення і надішліть людині. Пароль показується лише зараз — після закриття вікна його не можна буде переглянути (лише видати новий).</p>
+        <dl className="creds-list">
+          <dt>Логін</dt><dd><code>{creds.email}</code></dd>
+          <dt>Тимчасовий пароль</dt><dd><code className="pw">{creds.password}</code></dd>
+        </dl>
+        <pre className="invite-text">{text}</pre>
+        <div className="creds-actions">
+          <button className="btn primary" onClick={copy}><Icon name={copied ? 'check' : 'copy'} />{copied ? 'Скопійовано' : 'Скопіювати запрошення'}</button>
+          {canShare && <button className="btn" onClick={() => navigator.share({ text }).catch(() => {})}><Icon name="share" />Поділитися</button>}
+          <button className="btn ghost" onClick={onClose}>Готово</button>
+        </div>
       </div>
     </div>
   )

@@ -52,6 +52,7 @@ export function campaignName(l: Partial<Launch>): string {
 
 export function toCsv(rows: Launch[]): string {
   const cols: [string, (l: Launch) => unknown][] = [
+    ['Рік', l => l.year],
     ['№', l => l.row_no],
     ['Тип РК', l => l.campaign_type],
     ['Задача на запуск', l => fmtDate(l.task_date)],

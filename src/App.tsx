@@ -7,6 +7,7 @@ import Login from './pages/Login'
 import Dashboard from './pages/Dashboard'
 import Launches from './pages/Launches'
 import Team from './pages/Team'
+import SetPassword from './pages/SetPassword'
 import { Icon } from './components/Icon'
 
 type Tab = 'dashboard' | 'launches' | 'team'
@@ -26,6 +27,7 @@ export default function App() {
   const [ready, setReady] = useState(false)
   const [role, setRole] = useState<Role | null | undefined>(undefined)
   const [tab, setTab] = useState<Tab>(readTab)
+  const [changingPw, setChangingPw] = useState(false)
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data }) => {
@@ -49,10 +51,11 @@ export default function App() {
     supabase.rpc('my_role').then(({ data }) => setRole((data as Role | null) ?? null))
   }, [session])
 
-  const data = useLaunches(!!session && !!role)
+  const data = useLaunches(!!session && !!role && !session.user.user_metadata?.must_change_password)
 
   if (!ready) return <div className="splash"><div className="spinner" /></div>
   if (!session) return <Login />
+  if (session.user.user_metadata?.must_change_password) return <SetPassword forced onDone={() => supabase.auth.refreshSession()} />
   if (role === undefined) return <div className="splash"><div className="spinner" /></div>
 
   const go = (t: Tab) => {
@@ -69,7 +72,7 @@ export default function App() {
           <span className="logo">K</span>
           <div className="brand-text">
             <strong>Карабас</strong>
-            <span>Запуски РК · 2026</span>
+            <span>Запуски РК</span>
           </div>
         </div>
         <nav className="tabs" aria-label="Розділи">
@@ -83,6 +86,9 @@ export default function App() {
         <div className="user">
           <span className="user-email" title={email}>{email}</span>
           {role && <span className={'role-badge role-' + role}>{roleLabel(role)}</span>}
+          <button className="btn ghost icon-only" title="Змінити пароль" aria-label="Змінити пароль" onClick={() => setChangingPw(true)}>
+            <Icon name="key" />
+          </button>
           <button className="btn ghost icon-only" title="Вийти" aria-label="Вийти" onClick={() => supabase.auth.signOut()}>
             <Icon name="logout" />
           </button>
@@ -93,7 +99,7 @@ export default function App() {
         {role === null ? (
           <div className="empty-state card">
             <h2>Немає доступу до робочого простору</h2>
-            <p>Ви увійшли як <b>{email}</b>, але вас ще не додали до команди. Попросіть власника простору запросити цей email у розділі «Команда», після чого вийдіть і зареєструйтесь/увійдіть знову.</p>
+            <p>Ви увійшли як <b>{email}</b>, але вас ще не додали до команди. Попросіть власника простору додати вас у розділі «Команда».</p>
           </div>
         ) : data.error ? (
           <div className="empty-state card"><h2>Помилка завантаження</h2><p>{data.error}</p><button className="btn" onClick={data.reload}>Спробувати ще</button></div>
@@ -102,9 +108,11 @@ export default function App() {
         ) : tab === 'launches' ? (
           <Launches {...data} canEdit={role === 'owner' || role === 'editor'} />
         ) : (
-          <Team role={role} myId={session.user.id} />
+          <Team role={role} myId={session.user.id} onChangePassword={() => setChangingPw(true)} />
         )}
       </main>
+
+      {changingPw && <SetPassword onDone={() => setChangingPw(false)} onCancel={() => setChangingPw(false)} />}
 
       <nav className="bottom-nav" aria-label="Розділи">
         {TABS.map(t => (
