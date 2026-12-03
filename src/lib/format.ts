@@ -1,0 +1,100 @@
+import type { Launch } from '../types'
+
+export const MONTHS_SHORT = ['січ', 'лют', 'бер', 'квіт', 'трав', 'черв', 'лип', 'серп', 'вер', 'жовт', 'лист', 'груд']
+export const MONTHS_FULL = ['Січень', 'Лютий', 'Березень', 'Квітень', 'Травень', 'Червень', 'Липень', 'Серпень', 'Вересень', 'Жовтень', 'Листопад', 'Грудень']
+
+export function todayISO(): string {
+  const d = new Date()
+  const off = d.getTimezoneOffset()
+  return new Date(d.getTime() - off * 60000).toISOString().slice(0, 10)
+}
+
+export function fmtDate(iso: string | null | undefined, short = false): string {
+  if (!iso) return '—'
+  const [y, m, d] = iso.slice(0, 10).split('-')
+  return short ? `${d}.${m}` : `${d}.${m}.${y}`
+}
+
+export function daysUntil(iso: string | null): number | null {
+  if (!iso) return null
+  const a = new Date(todayISO() + 'T00:00:00Z').getTime()
+  const b = new Date(iso + 'T00:00:00Z').getTime()
+  return Math.round((b - a) / 86400000)
+}
+
+export function monthKey(iso: string | null): string | null {
+  return iso ? iso.slice(0, 7) : null
+}
+
+export function monthLabel(key: string, full = false): string {
+  const [y, m] = key.split('-')
+  const name = (full ? MONTHS_FULL : MONTHS_SHORT)[Number(m) - 1]
+  if (full) return `${name} ${y}`
+  return m === '01' ? `${name}'${y.slice(2)}` : name
+}
+
+const nf0 = new Intl.NumberFormat('uk-UA', { maximumFractionDigits: 0 })
+const nf2 = new Intl.NumberFormat('uk-UA', { maximumFractionDigits: 2 })
+
+export function fmtNum(n: number | null | undefined, digits = 0): string {
+  if (n === null || n === undefined || Number.isNaN(n)) return '—'
+  return digits ? nf2.format(n) : nf0.format(n)
+}
+
+export function fmtUsd(n: number | null | undefined): string {
+  if (n === null || n === undefined) return '—'
+  return '$' + nf2.format(n)
+}
+
+export function campaignName(l: Partial<Launch>): string {
+  return [l.campaign_type ?? '', l.city ?? '', fmtDate(l.event_date ?? null).replace('—', ''), l.event_name ?? ''].join(' / ')
+}
+
+export function toCsv(rows: Launch[]): string {
+  const cols: [string, (l: Launch) => unknown][] = [
+    ['№', l => l.row_no],
+    ['Тип РК', l => l.campaign_type],
+    ['Задача на запуск', l => fmtDate(l.task_date)],
+    ['Старт РК', l => fmtDate(l.start_date)],
+    ['Дата події', l => fmtDate(l.event_date)],
+    ['Назва події', l => l.event_name],
+    ['Місто', l => l.city],
+    ['URL', l => l.event_url],
+    ['Назва в рекламному кабінеті', l => campaignName(l)],
+    ['ID групи (ad set)', l => l.adset_id],
+    ['Статус', l => l.status],
+    ['Добовий бюджет', l => l.daily_budget],
+    ['Загальний бюджет', l => l.total_budget],
+    ['Бюджет (примітка)', l => l.budget_note],
+    ['Примітка', l => l.note],
+    ['Посилання на крео', l => l.creative_link],
+    ['Запуск', l => (l.is_launched ? 'TRUE' : 'FALSE')],
+    ['Звіт', l => (l.is_reported ? 'TRUE' : 'FALSE')],
+    ['Завдання на запуск', l => l.brief],
+    ['Текст', l => l.ad_text],
+    ['Заголовок', l => l.headline],
+    ['Статус групи у кабінеті META', l => l.meta_status],
+    ['Посилання в оголошенні (Meta)', l => l.meta_ad_link],
+    ['Перший день з показами', l => fmtDate(l.first_impression_date)],
+    ['Останній день з показами', l => fmtDate(l.last_impression_date)],
+    ['Витрачено, $', l => l.spent_usd],
+    ['Примітка Meta', l => l.meta_comment],
+  ]
+  const esc = (v: unknown) => {
+    if (v === null || v === undefined || v === '—') return ''
+    const s = String(v)
+    return /[",\n;]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s
+  }
+  const lines = [cols.map(c => esc(c[0])).join(',')]
+  for (const r of rows) lines.push(cols.map(c => esc(c[1](r))).join(','))
+  return '﻿' + lines.join('\n')
+}
+
+export function download(name: string, text: string, type = 'text/csv;charset=utf-8') {
+  const blob = new Blob([text], { type })
+  const a = document.createElement('a')
+  a.href = URL.createObjectURL(blob)
+  a.download = name
+  a.click()
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000)
+}

@@ -1,0 +1,255 @@
+import { useMemo, useState } from 'react'
+import type { Launch } from '../types'
+import { BarList, ColumnChart, Meter, type Datum } from '../components/Charts'
+import { daysUntil, fmtDate, fmtNum, fmtUsd, monthKey, monthLabel, todayISO } from '../lib/format'
+import { Icon } from '../components/Icon'
+
+function group(rows: Launch[], key: (l: Launch) => string | null, val: (l: Launch) => number = () => 1) {
+  const m = new Map<string, number>()
+  for (const r of rows) {
+    const k = key(r)
+    if (!k) continue
+    m.set(k, (m.get(k) ?? 0) + val(r))
+  }
+  return m
+}
+
+export default function Dashboard({ rows, loading, onOpenLaunches }: { rows: Launch[]; loading: boolean; onOpenLaunches: () => void }) {
+  const [month, setMonth] = useState<string>('')
+  const [type, setType] = useState<string>('')
+  const [city, setCity] = useState<string | null>(null)
+
+  const types = useMemo(() => [...new Set(rows.map(r => r.campaign_type).filter(Boolean) as string[])].sort(), [rows])
+  const months = useMemo(() => [...new Set(rows.map(r => monthKey(r.event_date)).filter(Boolean) as string[])].sort(), [rows])
+
+  const base = useMemo(() => rows.filter(r => (!type || r.campaign_type === type) && (!city || r.city === city)), [rows, type, city])
+  const scoped = useMemo(() => base.filter(r => !month || monthKey(r.event_date) === month), [base, month])
+
+  const today = todayISO()
+  const kpi = useMemo(() => {
+    const active = scoped.filter(r => r.status === 'в показе')
+    const spent = scoped.reduce((s, r) => s + (r.spent_usd ?? 0), 0)
+    const withSpent = scoped.filter(r => r.spent_usd != null).length
+    const total = scoped.reduce((s, r) => s + (r.total_budget ?? 0), 0)
+    const dailyActive = active.reduce((s, r) => s + (r.daily_budget ?? 0), 0)
+    const events = new Set(scoped.map(r => `${r.event_name}|${r.city}|${r.event_date}`)).size
+    const cities = new Set(scoped.map(r => r.city).filter(c => c && c !== 'Україна')).size
+    const launched = scoped.filter(r => r.is_launched)
+    const pastLaunched = launched.filter(r => r.event_date && r.event_date < today)
+    return {
+      total: scoped.length,
+      active: active.length,
+      dailyActive,
+      spent,
+      withSpent,
+      totalBudget: total,
+      events,
+      cities,
+      launched: launched.length,
+      reported: pastLaunched.filter(r => r.is_reported).length,
+      pastLaunched: pastLaunched.length,
+    }
+  }, [scoped, today])
+
+  const byMonth: Datum[] = useMemo(() => {
+    const m = group(base, r => monthKey(r.event_date))
+    return months.map(k => ({ key: k, label: monthLabel(k), hint: monthLabel(k, true), value: m.get(k) ?? 0 }))
+  }, [base, months])
+
+  const spentByMonth: Datum[] = useMemo(() => {
+    const m = group(base, r => monthKey(r.event_date), r => r.spent_usd ?? 0)
+    return months.map(k => ({ key: k, label: monthLabel(k), hint: monthLabel(k, true), value: Math.round(m.get(k) ?? 0) }))
+  }, [base, months])
+
+  const topCities: Datum[] = useMemo(() => {
+    const m = group(rows.filter(r => (!type || r.campaign_type === type) && (!month || monthKey(r.event_date) === month)), r => r.city)
+    return [...m.entries()].sort((a, b) => b[1] - a[1]).slice(0, 10).map(([k, v]) => ({ key: k, label: k, value: v }))
+  }, [rows, type, month])
+
+  const byType: Datum[] = useMemo(() => {
+    const m = group(scoped, r => r.campaign_type)
+    return [...m.entries()].sort((a, b) => b[1] - a[1]).map(([k, v]) => ({ key: k, label: k, value: v }))
+  }, [scoped])
+
+  const topEvents: Datum[] = useMemo(() => {
+    const m = group(scoped, r => r.event_name)
+    return [...m.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([k, v]) => ({ key: k, label: k, value: v }))
+  }, [scoped])
+
+  const attention = useMemo(() => {
+    const overdue = rows.filter(r => r.status === 'в показе' && r.event_date && r.event_date < today)
+    const notLaunched = rows.filter(r => !r.is_launched && r.status === 'в показе' && r.event_date && r.event_date >= today)
+    const noReport = rows.filter(r => r.is_launched && !r.is_reported && r.event_date && r.event_date < today && r.event_date >= shiftDays(today, -30))
+    return { overdue, notLaunched, noReport }
+  }, [rows, today])
+
+  const upcoming = useMemo(
+    () =>
+      rows
+        .filter(r => r.status === 'в показе' && r.event_date && r.event_date >= today)
+        .sort((a, b) => (a.event_date! < b.event_date! ? -1 : 1))
+        .slice(0, 12),
+    [rows, today],
+  )
+
+  if (loading && !rows.length) return <div className="splash inline"><div className="spinner" /></div>
+
+  const filtersOn = month || type || city
+  return (
+    <div className="page dashboard">
+      <div className="page-head">
+        <div>
+          <h1>Дашборд запусків</h1>
+          <p className="muted">Огляд рекламних кампаній Карабас за 2026 рік · оновлюється наживо</p>
+        </div>
+      </div>
+
+      <div className="filter-bar">
+        <label className="select-wrap">
+          <Icon name="calendar" size={16} />
+          <select value={month} onChange={e => setMonth(e.target.value)} aria-label="Місяць події">
+            <option value="">Усі місяці</option>
+            {months.map(m => <option key={m} value={m}>{monthLabel(m, true)}</option>)}
+          </select>
+        </label>
+        <label className="select-wrap">
+          <Icon name="filter" size={16} />
+          <select value={type} onChange={e => setType(e.target.value)} aria-label="Тип РК">
+            <option value="">Усі типи РК</option>
+            {types.map(t => <option key={t} value={t}>{t}</option>)}
+          </select>
+        </label>
+        {city && (
+          <button className="chip" onClick={() => setCity(null)}>{city}<Icon name="close" size={14} /></button>
+        )}
+        {filtersOn && <button className="btn ghost small" onClick={() => { setMonth(''); setType(''); setCity(null) }}>Скинути</button>}
+      </div>
+
+      <section className="kpis">
+        <Kpi label="Запусків" value={fmtNum(kpi.total)} sub={`${fmtNum(kpi.events)} подій · ${fmtNum(kpi.cities)} міст`} />
+        <Kpi label="Зараз у показі" value={fmtNum(kpi.active)} sub={`${fmtUsd(kpi.dailyActive)} / добу`} accent />
+        <Kpi label="Витрачено (Meta)" value={fmtUsd(Math.round(kpi.spent))} sub={`дані по ${fmtNum(kpi.withSpent)} групах`} />
+        <Kpi label="Загальні бюджети" value={fmtUsd(kpi.totalBudget)} sub="сума поля «загальний бюджет»" />
+        <Kpi label="Запущено" value={fmtNum(kpi.launched)} sub={`${kpi.total ? Math.round((kpi.launched / kpi.total) * 100) : 0}% від задач`} />
+        <div className="kpi card">
+          <Meter value={kpi.reported} total={kpi.pastLaunched} label="Звіти по минулих подіях" />
+        </div>
+      </section>
+
+      {(attention.overdue.length > 0 || attention.notLaunched.length > 0 || attention.noReport.length > 0) && (
+        <section className="card attention">
+          <h3><Icon name="alert" /> Потребують уваги</h3>
+          <div className="attention-grid">
+            <AttentionItem tone="critical" count={attention.overdue.length} title="Подія минула, РК ще «в показі»" items={attention.overdue} />
+            <AttentionItem tone="warning" count={attention.notLaunched.length} title="Не відмічено «Запуск» для майбутніх подій" items={attention.notLaunched} />
+            <AttentionItem tone="serious" count={attention.noReport.length} title="Без звіту (події за останні 30 днів)" items={attention.noReport} />
+          </div>
+          <button className="btn small" onClick={onOpenLaunches}>Відкрити таблицю запусків <Icon name="arrowRight" size={16} /></button>
+        </section>
+      )}
+
+      <section className="grid-2">
+        <div className="card">
+          <div className="card-head">
+            <h3>Запуски за місяцем події</h3>
+            <span className="muted small">клік — фільтр місяця</span>
+          </div>
+          <ColumnChart data={byMonth} ariaLabel="Кількість запусків за місяцем події" highlightKey={month || null} onSelect={k => setMonth(month === k ? '' : k)} />
+        </div>
+        <div className="card">
+          <div className="card-head">
+            <h3>Витрати Meta за місяцем події, $</h3>
+            <span className="muted small">з колонки «Витрачено, $»</span>
+          </div>
+          <ColumnChart data={spentByMonth} ariaLabel="Витрати в доларах за місяцем події" format={n => '$' + fmtNum(n, n % 1 ? 1 : 0)} highlightKey={month || null} onSelect={k => setMonth(month === k ? '' : k)} />
+        </div>
+      </section>
+
+      <section className="grid-3">
+        <div className="card">
+          <div className="card-head"><h3>Топ-10 міст</h3><span className="muted small">клік — фільтр</span></div>
+          <BarList data={topCities} activeKey={city} onSelect={k => setCity(city === k ? null : k)} />
+        </div>
+        <div className="card">
+          <div className="card-head"><h3>Типи РК</h3></div>
+          <BarList data={byType} activeKey={type || null} onSelect={k => setType(type === k ? '' : k)} />
+        </div>
+        <div className="card">
+          <div className="card-head"><h3>Найчастіші події</h3></div>
+          <BarList data={topEvents} />
+        </div>
+      </section>
+
+      <section className="card">
+        <div className="card-head">
+          <h3>Найближчі події з активною РК</h3>
+          <span className="muted small">{upcoming.length ? `найближчі ${upcoming.length}` : ''}</span>
+        </div>
+        {upcoming.length === 0 ? (
+          <p className="muted">Немає активних кампаній на майбутні події.</p>
+        ) : (
+          <ul className="upcoming">
+            {upcoming.map(r => {
+              const d = daysUntil(r.event_date)
+              return (
+                <li key={r.id}>
+                  <div className={'days ' + (d !== null && d <= 3 ? 'soon' : '')}>
+                    <b>{d === 0 ? 'сьогодні' : d}</b>
+                    {d !== 0 && <span>{plural(d ?? 0, 'день', 'дні', 'днів')}</span>}
+                  </div>
+                  <div className="up-main">
+                    <b>{r.event_name}</b>
+                    <span className="muted small">{r.city} · {fmtDate(r.event_date)} · {r.campaign_type}</span>
+                  </div>
+                  <div className="up-budget">{r.daily_budget ? fmtUsd(r.daily_budget) + '/д' : r.total_budget ? fmtUsd(r.total_budget) : '—'}</div>
+                </li>
+              )
+            })}
+          </ul>
+        )}
+      </section>
+    </div>
+  )
+}
+
+function Kpi({ label, value, sub, accent }: { label: string; value: string; sub?: string; accent?: boolean }) {
+  return (
+    <div className={'kpi card' + (accent ? ' accent' : '')}>
+      <span className="kpi-label">{label}</span>
+      <span className="kpi-value">{value}</span>
+      {sub && <span className="kpi-sub">{sub}</span>}
+    </div>
+  )
+}
+
+function AttentionItem({ tone, count, title, items }: { tone: string; count: number; title: string; items: Launch[] }) {
+  return (
+    <details className={'att att-' + tone}>
+      <summary>
+        <span className="att-count">{count}</span>
+        <span className="att-title">{title}</span>
+      </summary>
+      <ul>
+        {items.slice(0, 15).map(r => (
+          <li key={r.id}><span className="muted">№{r.row_no}</span> {r.event_name} · {r.city} · {fmtDate(r.event_date)}</li>
+        ))}
+        {items.length > 15 && <li className="muted">…і ще {items.length - 15}</li>}
+      </ul>
+    </details>
+  )
+}
+
+export function plural(n: number, one: string, few: string, many: string) {
+  const a = Math.abs(n) % 100
+  const b = a % 10
+  if (a > 10 && a < 20) return many
+  if (b === 1) return one
+  if (b >= 2 && b <= 4) return few
+  return many
+}
+
+function shiftDays(iso: string, d: number) {
+  const t = new Date(iso + 'T00:00:00Z')
+  t.setUTCDate(t.getUTCDate() + d)
+  return t.toISOString().slice(0, 10)
+}

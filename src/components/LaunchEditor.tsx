@@ -1,0 +1,222 @@
+import { useEffect, useMemo, useState } from 'react'
+import type { Launch, LaunchDraft } from '../types'
+import { campaignName, daysUntil, fmtDate, todayISO } from '../lib/format'
+import { Icon } from './Icon'
+
+interface Props {
+  launch: Launch | null
+  seed: LaunchDraft | null
+  canEdit: boolean
+  suggestions: { types: string[]; cities: string[]; events: string[] }
+  onClose: () => void
+  onSave: (d: LaunchDraft) => Promise<void>
+  onDelete?: () => Promise<void>
+  onDuplicate?: () => void
+}
+
+const EMPTY: LaunchDraft = {
+  campaign_type: 'Бюджет Орг',
+  task_date: todayISO(),
+  start_date: todayISO(),
+  event_date: null,
+  event_name: '',
+  city: '',
+  event_url: '',
+  adset_id: '',
+  status: 'в показе',
+  daily_budget: null,
+  total_budget: null,
+  budget_note: '',
+  note: '',
+  creative_link: '',
+  is_launched: false,
+  is_reported: false,
+  brief: '',
+  ad_text: '',
+  headline: '',
+  meta_status: '',
+  meta_ad_link: '',
+  first_impression_date: null,
+  last_impression_date: null,
+  spent_usd: null,
+  meta_comment: '',
+}
+
+const EDITABLE = Object.keys(EMPTY) as (keyof LaunchDraft)[]
+
+export default function LaunchEditor({ launch, seed, canEdit, suggestions, onClose, onSave, onDelete, onDuplicate }: Props) {
+  const initial = useMemo<LaunchDraft>(() => {
+    const src: LaunchDraft = launch ?? { ...EMPTY, ...(seed ?? {}) }
+    const out: LaunchDraft = {}
+    for (const k of EDITABLE) (out as Record<string, unknown>)[k] = (src as Record<string, unknown>)[k] ?? (typeof EMPTY[k] === 'string' ? '' : EMPTY[k])
+    return out
+  }, [launch, seed])
+  const [f, setF] = useState<LaunchDraft>(initial)
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState<string | null>(null)
+  const [copied, setCopied] = useState(false)
+  const ro = !canEdit
+
+  useEffect(() => setF(initial), [initial])
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
+    document.addEventListener('keydown', onKey)
+    document.body.classList.add('no-scroll')
+    return () => {
+      document.removeEventListener('keydown', onKey)
+      document.body.classList.remove('no-scroll')
+    }
+  }, [onClose])
+
+  const set = <K extends keyof LaunchDraft>(k: K, v: LaunchDraft[K]) => setF(p => ({ ...p, [k]: v }))
+  const txt = (k: keyof LaunchDraft) => ({
+    value: (f[k] as string | null) ?? '',
+    onChange: (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) => set(k, e.target.value as never),
+    readOnly: ro,
+  })
+  const num = (k: keyof LaunchDraft) => ({
+    type: 'number',
+    step: '0.01',
+    min: 0,
+    inputMode: 'decimal' as const,
+    value: f[k] === null || f[k] === undefined ? '' : String(f[k]),
+    onChange: (e: React.ChangeEvent<HTMLInputElement>) => set(k, (e.target.value === '' ? null : Number(e.target.value)) as never),
+    readOnly: ro,
+  })
+  const date = (k: keyof LaunchDraft) => ({
+    type: 'date',
+    value: (f[k] as string | null) ?? '',
+    onChange: (e: React.ChangeEvent<HTMLInputElement>) => set(k, (e.target.value || null) as never),
+    readOnly: ro,
+  })
+
+  const name = campaignName(f)
+  const dleft = daysUntil(f.event_date ?? null)
+  const dirty = JSON.stringify(f) !== JSON.stringify(initial)
+
+  async function save(e: React.FormEvent) {
+    e.preventDefault()
+    if (ro) return
+    setBusy(true)
+    setErr(null)
+    try {
+      const out: LaunchDraft = {}
+      for (const k of EDITABLE) {
+        const v = f[k]
+        ;(out as Record<string, unknown>)[k] = typeof v === 'string' ? (v.trim() === '' ? null : v.trim()) : v
+      }
+      out.status = out.status || 'в показе'
+      if (!launch && seed?.source) out.source = seed.source
+      await onSave(out)
+    } catch (e2) {
+      setErr((e2 as Error).message)
+      setBusy(false)
+    }
+  }
+
+  async function del() {
+    if (!onDelete || !confirm('Видалити цей запуск? Дію не можна скасувати.')) return
+    setBusy(true)
+    try {
+      await onDelete()
+    } catch (e2) {
+      setErr((e2 as Error).message)
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="drawer-backdrop" onMouseDown={e => e.target === e.currentTarget && (!dirty || confirm('Закрити без збереження?')) && onClose()}>
+      <form className="drawer" onSubmit={save} aria-label="Запуск">
+        <header className="drawer-head">
+          <div>
+            <span className="muted small">{launch ? `Запуск №${launch.row_no}` : 'Новий запуск'}{launch && ` · оновлено ${fmtDate(launch.updated_at.slice(0, 10))}`}</span>
+            <h2>{f.event_name || 'Без назви'}</h2>
+          </div>
+          <button type="button" className="btn ghost icon-only" onClick={onClose} aria-label="Закрити"><Icon name="close" /></button>
+        </header>
+
+        <div className="drawer-body">
+          <div className="cname">
+            <span className="muted small">Назва в рекламному кабінеті</span>
+            <div className="cname-row">
+              <code>{name}</code>
+              <button type="button" className="btn ghost icon-only small" title="Копіювати" aria-label="Копіювати назву" onClick={() => { navigator.clipboard?.writeText(name); setCopied(true); setTimeout(() => setCopied(false), 1500) }}>
+                <Icon name={copied ? 'check' : 'copy'} size={16} />
+              </button>
+            </div>
+          </div>
+
+          <fieldset>
+            <legend>Основне</legend>
+            <div className="fgrid">
+              <label className="field span-2"><span>Назва події *</span><input required list="dl-events" {...txt('event_name')} /></label>
+              <label className="field"><span>Тип РК</span><input list="dl-types" {...txt('campaign_type')} /></label>
+              <label className="field"><span>Місто</span><input list="dl-cities" {...txt('city')} /></label>
+              <label className="field"><span>Дата події {dleft !== null && dleft >= 0 && <em className="dleft">{dleft === 0 ? 'сьогодні' : `через ${dleft} дн`}</em>}</span><input {...date('event_date')} /></label>
+              <label className="field"><span>Статус</span>
+                <select {...txt('status')} disabled={ro}>
+                  <option value="в показе">в показі</option>
+                  <option value="стоп">стоп</option>
+                </select>
+              </label>
+              <label className="field"><span>Задача на запуск</span><input {...date('task_date')} /></label>
+              <label className="field"><span>Старт РК</span><input {...date('start_date')} /></label>
+              <label className="field span-2"><span>URL події {f.event_url && <a href={f.event_url} target="_blank" rel="noreferrer"><Icon name="external" size={13} /></a>}</span><input type="url" {...txt('event_url')} placeholder="https://…karabas.com/…" /></label>
+              <label className="field"><span>ID групи (ad set)</span><input inputMode="numeric" {...txt('adset_id')} /></label>
+              <div className="field checks-field">
+                <label className="check"><input type="checkbox" checked={!!f.is_launched} disabled={ro} onChange={e => set('is_launched', e.target.checked)} /> Запуск</label>
+                <label className="check"><input type="checkbox" checked={!!f.is_reported} disabled={ro} onChange={e => set('is_reported', e.target.checked)} /> Звіт</label>
+              </div>
+            </div>
+          </fieldset>
+
+          <fieldset>
+            <legend>Бюджет</legend>
+            <div className="fgrid">
+              <label className="field"><span>Добовий бюджет, $</span><input {...num('daily_budget')} /></label>
+              <label className="field"><span>Загальний бюджет, $</span><input {...num('total_budget')} /></label>
+              <label className="field span-2"><span>Уточнення бюджету</span><textarea rows={2} {...txt('budget_note')} placeholder="напр. з 10.01 по 20.01, продовжено…" /></label>
+            </div>
+          </fieldset>
+
+          <fieldset>
+            <legend>Завдання та креатив</legend>
+            <div className="fgrid">
+              <label className="field span-2"><span>Завдання на запуск</span><textarea rows={4} {...txt('brief')} /></label>
+              <label className="field span-2"><span>Примітка</span><textarea rows={2} {...txt('note')} /></label>
+              <label className="field span-2"><span>Посилання на крео</span><input {...txt('creative_link')} /></label>
+              <label className="field span-2"><span>Текст оголошення</span><textarea rows={3} {...txt('ad_text')} /></label>
+              <label className="field span-2"><span>Заголовок</span><input {...txt('headline')} /></label>
+            </div>
+          </fieldset>
+
+          <fieldset>
+            <legend>Дані з кабінету Meta</legend>
+            <div className="fgrid">
+              <label className="field span-2"><span>Статус групи у кабінеті META</span><input {...txt('meta_status')} /></label>
+              <label className="field"><span>Перший день з показами</span><input {...date('first_impression_date')} /></label>
+              <label className="field"><span>Останній день з показами</span><input {...date('last_impression_date')} /></label>
+              <label className="field"><span>Витрачено, $</span><input {...num('spent_usd')} /></label>
+              <label className="field"><span>Посилання в оголошенні</span><input {...txt('meta_ad_link')} /></label>
+              <label className="field span-2"><span>Примітка (Meta)</span><textarea rows={2} {...txt('meta_comment')} /></label>
+            </div>
+          </fieldset>
+
+          <datalist id="dl-types">{suggestions.types.map(t => <option key={t} value={t} />)}</datalist>
+          <datalist id="dl-cities">{suggestions.cities.map(t => <option key={t} value={t} />)}</datalist>
+          <datalist id="dl-events">{suggestions.events.map(t => <option key={t} value={t} />)}</datalist>
+          {err && <div className="notice err">{err}</div>}
+        </div>
+
+        <footer className="drawer-foot">
+          {canEdit && onDelete && <button type="button" className="btn ghost danger" onClick={del} disabled={busy}><Icon name="trash" /><span className="hide-sm">Видалити</span></button>}
+          {canEdit && onDuplicate && <button type="button" className="btn ghost" onClick={onDuplicate} disabled={busy} title="Створити копію для іншого міста/дати"><Icon name="duplicate" /><span className="hide-sm">Дублювати</span></button>}
+          <span className="spacer" />
+          <button type="button" className="btn" onClick={onClose}>{canEdit ? 'Скасувати' : 'Закрити'}</button>
+          {canEdit && <button className="btn primary" disabled={busy || (!dirty && !!launch)}>{busy ? 'Збереження…' : launch ? 'Зберегти' : 'Створити'}</button>}
+        </footer>
+      </form>
+    </div>
+  )
+}

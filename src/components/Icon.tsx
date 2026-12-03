@@ -1,0 +1,34 @@
+const PATHS = {
+  chart: 'M4 20V10M10 20V4M16 20v-7M22 20H2',
+  table: 'M3 5h18v14H3zM3 10h18M3 15h18M9 5v14',
+  users: 'M16 19v-1a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v1M9 10a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM22 19v-1a4 4 0 0 0-3-3.9M16 3.1a3.5 3.5 0 0 1 0 6.8',
+  logout: 'M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9',
+  plus: 'M12 5v14M5 12h14',
+  search: 'M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM21 21l-4.3-4.3',
+  close: 'M18 6 6 18M6 6l12 12',
+  download: 'M12 3v12M7 10l5 5 5-5M5 21h14',
+  copy: 'M9 9h11v11H9zM5 15H4V4h11v1',
+  trash: 'M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14',
+  external: 'M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5',
+  filter: 'M3 5h18l-7 8v6l-4 2v-8z',
+  alert: 'M12 9v4M12 17h.01M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z',
+  check: 'M20 6 9 17l-5-5',
+  calendar: 'M4 5h16v16H4zM4 10h16M8 3v4M16 3v4',
+  duplicate: 'M8 8h12v12H8zM4 16V4h12',
+  sort: 'M7 4v16M3 8l4-4 4 4M17 20V4M13 16l4 4 4-4',
+  arrowLeft: 'M15 18l-6-6 6-6',
+  arrowRight: 'M9 18l6-6-6-6',
+  play: 'M7 4l13 8-13 8z',
+  pause: 'M7 4h3v16H7zM14 4h3v16h-3z',
+  mail: 'M3 5h18v14H3zM3 6l9 7 9-7',
+} as const
+
+export type IconName = keyof typeof PATHS
+
+export function Icon({ name, size = 18 }: { name: IconName; size?: number }) {
+  return (
+    <svg className="icon" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d={PATHS[name]} />
+    </svg>
+  )
+}

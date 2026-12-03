@@ -1,0 +1,357 @@
+import { useEffect, useMemo, useState } from 'react'
+import type { Launch, LaunchDraft } from '../types'
+import { daysUntil, download, fmtDate, fmtNum, fmtUsd, monthKey, monthLabel, toCsv, todayISO } from '../lib/format'
+import { Icon } from '../components/Icon'
+import LaunchEditor from '../components/LaunchEditor'
+
+type SortKey = 'row_no' | 'event_date' | 'start_date' | 'city' | 'event_name' | 'campaign_type' | 'daily_budget' | 'total_budget' | 'spent_usd' | 'status'
+type Period = 'all' | 'upcoming' | 'past'
+
+interface Props {
+  rows: Launch[]
+  loading: boolean
+  canEdit: boolean
+  update: (id: number, p: LaunchDraft) => Promise<Launch>
+  create: (d: LaunchDraft) => Promise<Launch>
+  remove: (id: number) => Promise<void>
+}
+
+const PAGE_SIZES = [25, 50, 100, 200]
+
+function loadPrefs() {
+  try {
+    return JSON.parse(localStorage.getItem('launches-prefs') || '{}')
+  } catch {
+    return {}
+  }
+}
+
+export default function Launches({ rows, loading, canEdit, update, create, remove }: Props) {
+  const prefs = useMemo(loadPrefs, [])
+  const [q, setQ] = useState('')
+  const [status, setStatus] = useState<string>(prefs.status ?? '')
+  const [type, setType] = useState<string>(prefs.type ?? '')
+  const [city, setCity] = useState<string>('')
+  const [month, setMonth] = useState<string>('')
+  const [period, setPeriod] = useState<Period>(prefs.period ?? 'all')
+  const [flag, setFlag] = useState<'' | 'not_launched' | 'not_reported'>('')
+  const [sort, setSort] = useState<{ key: SortKey; dir: 1 | -1 }>(prefs.sort ?? { key: 'row_no', dir: -1 })
+  const [pageSize, setPageSize] = useState<number>(prefs.pageSize ?? 50)
+  const [page, setPage] = useState(0)
+  const [editing, setEditing] = useState<Launch | 'new' | null>(null)
+  const [newSeed, setNewSeed] = useState<LaunchDraft | null>(null)
+  const [toast, setToast] = useState<string | null>(null)
+  const [showFilters, setShowFilters] = useState(false)
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('launches-prefs', JSON.stringify({ status, type, period, sort, pageSize }))
+    } catch { /* ignore */ }
+  }, [status, type, period, sort, pageSize])
+
+  useEffect(() => setPage(0), [q, status, type, city, month, period, flag, sort, pageSize])
+
+  useEffect(() => {
+    if (!toast) return
+    const t = setTimeout(() => setToast(null), 2600)
+    return () => clearTimeout(t)
+  }, [toast])
+
+  const types = useMemo(() => uniq(rows.map(r => r.campaign_type)), [rows])
+  const cities = useMemo(() => uniq(rows.map(r => r.city)), [rows])
+  const events = useMemo(() => uniq(rows.map(r => r.event_name)), [rows])
+  const months = useMemo(() => uniq(rows.map(r => monthKey(r.event_date))), [rows])
+  const today = todayISO()
+
+  const filtered = useMemo(() => {
+    const needle = q.trim().toLowerCase()
+    const out = rows.filter(r => {
+      if (status && r.status !== status) return false
+      if (type && r.campaign_type !== type) return false
+      if (city && r.city !== city) return false
+      if (month && monthKey(r.event_date) !== month) return false
+      if (period === 'upcoming' && !(r.event_date && r.event_date >= today)) return false
+      if (period === 'past' && !(r.event_date && r.event_date < today)) return false
+      if (flag === 'not_launched' && r.is_launched) return false
+      if (flag === 'not_reported' && (r.is_reported || !r.is_launched)) return false
+      if (needle) {
+        const hay = [r.row_no, r.event_name, r.city, r.campaign_type, r.adset_id, r.note, r.event_url, r.brief].join(' ').toLowerCase()
+        if (!hay.includes(needle)) return false
+      }
+      return true
+    })
+    const { key, dir } = sort
+    out.sort((a, b) => {
+      const av = a[key] as string | number | null
+      const bv = b[key] as string | number | null
+      if (av === bv) return (a.row_no - b.row_no) * dir
+      if (av === null || av === undefined || av === '') return 1
+      if (bv === null || bv === undefined || bv === '') return -1
+      return (av < bv ? -1 : 1) * dir
+    })
+    return out
+  }, [rows, q, status, type, city, month, period, flag, sort, today])
+
+  const pages = Math.max(1, Math.ceil(filtered.length / pageSize))
+  const visible = filtered.slice(page * pageSize, page * pageSize + pageSize)
+  const sums = useMemo(
+    () => ({
+      daily: filtered.reduce((s, r) => s + (r.status === 'в показе' ? r.daily_budget ?? 0 : 0), 0),
+      total: filtered.reduce((s, r) => s + (r.total_budget ?? 0), 0),
+      spent: filtered.reduce((s, r) => s + (r.spent_usd ?? 0), 0),
+      active: filtered.filter(r => r.status === 'в показе').length,
+    }),
+    [filtered],
+  )
+
+  function toggleSort(key: SortKey) {
+    setSort(s => (s.key === key ? { key, dir: s.dir === 1 ? -1 : 1 } : { key, dir: key === 'row_no' ? -1 : 1 }))
+  }
+
+  async function quick(r: Launch, patch: LaunchDraft) {
+    if (!canEdit) return
+    try {
+      await update(r.id, patch)
+    } catch (e) {
+      setToast('Не вдалося зберегти: ' + (e as Error).message)
+    }
+  }
+
+  const activeFilters = [status, type, city, month, flag].filter(Boolean).length + (period !== 'all' ? 1 : 0)
+  const resetFilters = () => {
+    setStatus(''); setType(''); setCity(''); setMonth(''); setPeriod('all'); setFlag(''); setQ('')
+  }
+
+  const Th = ({ k, children, className }: { k: SortKey; children: React.ReactNode; className?: string }) => (
+    <th className={className} aria-sort={sort.key === k ? (sort.dir === 1 ? 'ascending' : 'descending') : 'none'}>
+      <button className="th-btn" onClick={() => toggleSort(k)}>
+        {children}
+        <span className="sort-ind">{sort.key === k ? (sort.dir === 1 ? '▲' : '▼') : ''}</span>
+      </button>
+    </th>
+  )
+
+  return (
+    <div className="page launches">
+      <div className="page-head">
+        <div>
+          <h1>Запуски</h1>
+          <p className="muted">{loading ? 'Завантаження…' : `${fmtNum(filtered.length)} з ${fmtNum(rows.length)} записів`}</p>
+        </div>
+        <div className="head-actions">
+          <button className="btn" onClick={() => download(`zapusky-karabas-${today}.csv`, toCsv(filtered))} title="Експорт відфільтрованих рядків у CSV">
+            <Icon name="download" /><span className="hide-sm">CSV</span>
+          </button>
+          {canEdit && (
+            <button className="btn primary" onClick={() => { setNewSeed(null); setEditing('new') }}>
+              <Icon name="plus" />Новий запуск
+            </button>
+          )}
+        </div>
+      </div>
+
+      <div className="toolbar">
+        <label className="search">
+          <Icon name="search" size={16} />
+          <input type="search" placeholder="Пошук: подія, місто, ID, №…" value={q} onChange={e => setQ(e.target.value)} />
+        </label>
+        <div className="seg" role="group" aria-label="Період">
+          {(['all', 'upcoming', 'past'] as Period[]).map(p => (
+            <button key={p} className={period === p ? 'on' : ''} onClick={() => setPeriod(p)}>
+              {p === 'all' ? 'Усі' : p === 'upcoming' ? 'Майбутні' : 'Минулі'}
+            </button>
+          ))}
+        </div>
+        <button className={'btn filters-toggle' + (activeFilters ? ' has' : '')} onClick={() => setShowFilters(v => !v)}>
+          <Icon name="filter" />Фільтри{activeFilters ? ` · ${activeFilters}` : ''}
+        </button>
+      </div>
+
+      <div className={'filters' + (showFilters ? ' open' : '')}>
+        <select value={status} onChange={e => setStatus(e.target.value)} aria-label="Статус">
+          <option value="">Усі статуси</option>
+          <option value="в показе">В показі</option>
+          <option value="стоп">Стоп</option>
+        </select>
+        <select value={type} onChange={e => setType(e.target.value)} aria-label="Тип РК">
+          <option value="">Усі типи РК</option>
+          {types.map(t => <option key={t}>{t}</option>)}
+        </select>
+        <select value={city} onChange={e => setCity(e.target.value)} aria-label="Місто">
+          <option value="">Усі міста</option>
+          {cities.map(t => <option key={t}>{t}</option>)}
+        </select>
+        <select value={month} onChange={e => setMonth(e.target.value)} aria-label="Місяць події">
+          <option value="">Усі місяці</option>
+          {months.map(m => <option key={m} value={m}>{monthLabel(m, true)}</option>)}
+        </select>
+        <select value={flag} onChange={e => setFlag(e.target.value as typeof flag)} aria-label="Відмітки">
+          <option value="">Будь-які відмітки</option>
+          <option value="not_launched">Не запущено</option>
+          <option value="not_reported">Запущено, без звіту</option>
+        </select>
+        {(activeFilters > 0 || q) && <button className="btn ghost small" onClick={resetFilters}>Скинути все</button>}
+      </div>
+
+      <div className="summary-strip">
+        <span><b>{fmtNum(sums.active)}</b> у показі</span>
+        <span><b>{fmtUsd(sums.daily)}</b> / добу (активні)</span>
+        <span><b>{fmtUsd(sums.total)}</b> загальні бюджети</span>
+        <span><b>{fmtUsd(Math.round(sums.spent))}</b> витрачено</span>
+      </div>
+
+      {/* Десктоп: таблиця */}
+      <div className="table-wrap card">
+        <table className="grid-table">
+          <thead>
+            <tr>
+              <Th k="row_no" className="c-no">№</Th>
+              <Th k="campaign_type">Тип РК</Th>
+              <Th k="start_date">Старт</Th>
+              <Th k="event_date">Подія</Th>
+              <Th k="event_name">Назва події</Th>
+              <Th k="city">Місто</Th>
+              <Th k="status">Статус</Th>
+              <Th k="daily_budget" className="num">Добовий</Th>
+              <Th k="total_budget" className="num">Загальний</Th>
+              <Th k="spent_usd" className="num">Витрачено</Th>
+              <th className="c-check">Запуск</th>
+              <th className="c-check">Звіт</th>
+            </tr>
+          </thead>
+          <tbody>
+            {visible.map(r => {
+              const d = daysUntil(r.event_date)
+              return (
+                <tr key={r.id} onClick={() => setEditing(r)} className={r.status === 'в показе' ? 'is-active' : ''}>
+                  <td className="c-no muted">{r.row_no}</td>
+                  <td><span className="type-tag" title={r.campaign_type ?? ''}>{r.campaign_type ?? '—'}</span></td>
+                  <td className="nowrap">{fmtDate(r.start_date, true)}</td>
+                  <td className="nowrap">
+                    {fmtDate(r.event_date)}
+                    {d !== null && d >= 0 && d <= 30 && <span className={'dleft' + (d <= 3 ? ' soon' : '')}>{d === 0 ? 'сьогодні' : `${d} дн`}</span>}
+                  </td>
+                  <td className="c-event">
+                    <span className="clamp" title={r.event_name ?? ''}>{r.event_name}</span>
+                    {r.event_url && (
+                      <a href={r.event_url} target="_blank" rel="noreferrer" className="ext" onClick={e => e.stopPropagation()} title="Відкрити сторінку події" aria-label="Відкрити сторінку події">
+                        <Icon name="external" size={14} />
+                      </a>
+                    )}
+                  </td>
+                  <td className="nowrap">{r.city}</td>
+                  <td onClick={e => e.stopPropagation()}>
+                    <StatusPill status={r.status} disabled={!canEdit} onClick={() => quick(r, { status: r.status === 'в показе' ? 'стоп' : 'в показе' })} />
+                  </td>
+                  <td className="num">{r.daily_budget != null ? fmtUsd(r.daily_budget) : r.budget_note ? <span className="muted" title={r.budget_note}>…</span> : '—'}</td>
+                  <td className="num">{fmtUsd(r.total_budget)}</td>
+                  <td className="num">{fmtUsd(r.spent_usd)}</td>
+                  <td className="c-check" onClick={e => e.stopPropagation()}>
+                    <input type="checkbox" checked={r.is_launched} disabled={!canEdit} onChange={e => quick(r, { is_launched: e.target.checked })} aria-label="Запуск" />
+                  </td>
+                  <td className="c-check" onClick={e => e.stopPropagation()}>
+                    <input type="checkbox" checked={r.is_reported} disabled={!canEdit} onChange={e => quick(r, { is_reported: e.target.checked })} aria-label="Звіт" />
+                  </td>
+                </tr>
+              )
+            })}
+          </tbody>
+        </table>
+        {!loading && visible.length === 0 && <div className="empty-table">Нічого не знайдено за цими фільтрами.</div>}
+      </div>
+
+      {/* Мобільний: картки */}
+      <ul className="cards">
+        {visible.map(r => {
+          const d = daysUntil(r.event_date)
+          return (
+            <li key={r.id} className={'lcard card' + (r.status === 'в показе' ? ' is-active' : '')} onClick={() => setEditing(r)}>
+              <div className="lcard-top">
+                <span className="muted small">№{r.row_no} · {r.campaign_type}</span>
+                <span onClick={e => e.stopPropagation()}>
+                  <StatusPill status={r.status} disabled={!canEdit} onClick={() => quick(r, { status: r.status === 'в показе' ? 'стоп' : 'в показе' })} />
+                </span>
+              </div>
+              <b className="lcard-title">{r.event_name}</b>
+              <div className="lcard-meta">
+                <span>{r.city}</span>
+                <span>{fmtDate(r.event_date)}{d !== null && d >= 0 && d <= 30 ? ` · ${d === 0 ? 'сьогодні' : d + ' дн'}` : ''}</span>
+              </div>
+              <div className="lcard-bottom">
+                <span className="money">
+                  {r.daily_budget != null && <>{fmtUsd(r.daily_budget)}<small>/д</small></>}
+                  {r.total_budget != null && <> {fmtUsd(r.total_budget)}<small> заг.</small></>}
+                  {r.spent_usd != null && <> · {fmtUsd(r.spent_usd)}<small> витр.</small></>}
+                </span>
+                <span className="checks" onClick={e => e.stopPropagation()}>
+                  <label><input type="checkbox" checked={r.is_launched} disabled={!canEdit} onChange={e => quick(r, { is_launched: e.target.checked })} />Запуск</label>
+                  <label><input type="checkbox" checked={r.is_reported} disabled={!canEdit} onChange={e => quick(r, { is_reported: e.target.checked })} />Звіт</label>
+                </span>
+              </div>
+            </li>
+          )
+        })}
+        {!loading && visible.length === 0 && <li className="empty-table">Нічого не знайдено за цими фільтрами.</li>}
+      </ul>
+
+      <div className="pager">
+        <button className="btn icon-only" disabled={page === 0} onClick={() => setPage(p => p - 1)} aria-label="Попередня сторінка"><Icon name="arrowLeft" /></button>
+        <span>Сторінка <b>{page + 1}</b> з {pages}</span>
+        <button className="btn icon-only" disabled={page >= pages - 1} onClick={() => setPage(p => p + 1)} aria-label="Наступна сторінка"><Icon name="arrowRight" /></button>
+        <select value={pageSize} onChange={e => setPageSize(Number(e.target.value))} aria-label="Рядків на сторінці">
+          {PAGE_SIZES.map(n => <option key={n} value={n}>{n} / стор.</option>)}
+        </select>
+      </div>
+
+      {canEdit && (
+        <button className="fab" onClick={() => { setNewSeed(null); setEditing('new') }} aria-label="Новий запуск"><Icon name="plus" size={24} /></button>
+      )}
+
+      {editing && (
+        <LaunchEditor
+          launch={editing === 'new' ? null : editing}
+          seed={editing === 'new' ? newSeed : null}
+          canEdit={canEdit}
+          suggestions={{ types, cities, events }}
+          onClose={() => setEditing(null)}
+          onSave={async draft => {
+            if (editing === 'new') {
+              const created = await create(draft)
+              setToast(`Запуск №${created.row_no} створено`)
+            } else {
+              await update(editing.id, draft)
+              setToast('Зміни збережено')
+            }
+            setEditing(null)
+          }}
+          onDelete={editing === 'new' ? undefined : async () => {
+            await remove(editing.id)
+            setToast('Запис видалено')
+            setEditing(null)
+          }}
+          onDuplicate={editing === 'new' ? undefined : () => {
+            const { id: _i, row_no: _r, created_at: _c, updated_at: _u, adset_id: _a, spent_usd: _s, first_impression_date: _f, last_impression_date: _l, meta_status: _m, meta_comment: _mc, meta_ad_link: _ml, ...rest } = editing
+            setNewSeed({ ...rest, is_launched: false, is_reported: false, status: 'в показе', task_date: todayISO(), source: 'app' })
+            setEditing('new')
+          }}
+        />
+      )}
+
+      {toast && <div className="toast" role="status">{toast}</div>}
+    </div>
+  )
+}
+
+function StatusPill({ status, onClick, disabled }: { status: string; onClick: () => void; disabled?: boolean }) {
+  const on = status === 'в показе'
+  return (
+    <button className={'pill ' + (on ? 'pill-on' : 'pill-off')} onClick={onClick} disabled={disabled} title={disabled ? status : 'Натисніть, щоб змінити статус'}>
+      <Icon name={on ? 'play' : 'pause'} size={11} />
+      {on ? 'в показі' : 'стоп'}
+    </button>
+  )
+}
+
+function uniq(arr: (string | null)[]) {
+  return [...new Set(arr.filter(Boolean) as string[])].sort((a, b) => a.localeCompare(b, 'uk'))
+}
