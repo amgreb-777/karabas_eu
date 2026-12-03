@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { supabase } from '../supabase'
 import type { Launch, LaunchDraft } from '../types'
-import { adsManagerUrl, daysUntil, download, fmtDate, fmtDateTime, fmtNum, fmtUsd, launchNo, monthKey, monthLabel, TEATR_SOURCE, toCsv, todayISO } from '../lib/format'
+import { adsManagerUrl, daysUntil, download, fmtDate, fmtDateTime, fmtNum, fmtUsd, launchNo, monthKey, monthLabel, needsReport, TEATR_SOURCE, toCsv, todayISO } from '../lib/format'
 import { Icon } from '../components/Icon'
 import LaunchEditor from '../components/LaunchEditor'
 import ReportButton from '../components/ReportButton'
@@ -107,7 +107,7 @@ export default function Launches({ rows, loading, canEdit, update, create, remov
       if (period === 'upcoming' && !(r.event_date && r.event_date >= today)) return false
       if (period === 'past' && !(r.event_date && r.event_date < today)) return false
       if (flag === 'not_launched' && r.is_launched) return false
-      if (flag === 'not_reported' && (r.is_reported || !r.is_launched)) return false
+      if (flag === 'not_reported' && (r.is_reported || !r.is_launched || !needsReport(r))) return false
       if (needle) {
         const hay = [launchNo(r), r.event_name, r.city, r.campaign_type, r.adset_id, r.note, r.event_url, r.brief].join(' ').toLowerCase()
         if (!hay.includes(needle)) return false
@@ -369,7 +369,9 @@ export default function Launches({ rows, loading, canEdit, update, create, remov
                     <input type="checkbox" checked={r.is_launched} disabled={!canEdit} onChange={e => quick(r, { is_launched: e.target.checked })} aria-label="Запуск" />
                   </td>
                   <td className="c-check" onClick={e => e.stopPropagation()}>
-                    <input type="checkbox" checked={r.is_reported} disabled={!canEdit} onChange={e => quick(r, { is_reported: e.target.checked })} aria-label="Звіт" />
+                    {needsReport(r)
+                      ? <input type="checkbox" checked={r.is_reported} disabled={!canEdit} onChange={e => quick(r, { is_reported: e.target.checked })} aria-label="Звіт" />
+                      : <span className="muted" title="Для таблиці teatr.org звіт не потрібен">—</span>}
                   </td>
                   <td className="c-rep">{adsLink(r)}</td>
                   <td className="c-rep">{reportBtn(r)}</td>
@@ -406,7 +408,7 @@ export default function Launches({ rows, loading, canEdit, update, create, remov
                 </span>
                 <span className="checks" onClick={e => e.stopPropagation()}>
                   <label><input type="checkbox" checked={r.is_launched} disabled={!canEdit} onChange={e => quick(r, { is_launched: e.target.checked })} />Запуск</label>
-                  <label><input type="checkbox" checked={r.is_reported} disabled={!canEdit} onChange={e => quick(r, { is_reported: e.target.checked })} />Звіт</label>
+                  {needsReport(r) && <label><input type="checkbox" checked={r.is_reported} disabled={!canEdit} onChange={e => quick(r, { is_reported: e.target.checked })} />Звіт</label>}
                 </span>
               </div>
               <div className="lcard-rep">{adsLink(r, true)}{reportBtn(r, true)}</div>

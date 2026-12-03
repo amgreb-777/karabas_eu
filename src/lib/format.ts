@@ -21,6 +21,11 @@ export function launchNo(l: Pick<Launch, 'row_no' | 'source'>): string {
   return l.source === TEATR_SOURCE ? `Т${l.row_no}` : String(l.row_no)
 }
 
+/** Для запусків з таблиці teatr.org звіт не потрібен — вони не входять у метрики звітів. */
+export function needsReport(l: Pick<Launch, 'source'>): boolean {
+  return l.source !== TEATR_SOURCE
+}
+
 export function fmtDateTime(iso: string): string {
   const d = new Date(iso)
   const p = (n: number) => String(n).padStart(2, '0')

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import type { Launch } from '../types'
 import { BarList, ColumnChart, Meter, StackedColumnChart, type Datum, type StackDatum } from '../components/Charts'
-import { daysUntil, fmtDate, fmtDateTime, fmtNum, fmtUsd, launchNo, monthKey, monthLabel, todayISO } from '../lib/format'
+import { daysUntil, fmtDate, fmtDateTime, fmtNum, fmtUsd, launchNo, monthKey, needsReport, monthLabel, todayISO } from '../lib/format'
 import type { LaunchesIntent } from './Launches'
 import { Icon } from '../components/Icon'
 import { BUDGET_CATEGORIES, budgetCategory } from '../lib/budget'
@@ -85,7 +85,7 @@ export default function Dashboard({ rows: allRows, loading, onOpenLaunches }: { 
     const events = new Set(scoped.map(r => `${r.event_name}|${r.city}|${r.event_date}`)).size
     const cities = new Set(scoped.map(r => r.city).filter(c => c && c !== 'Україна')).size
     const launched = scoped.filter(r => r.is_launched)
-    const pastLaunched = launched.filter(r => r.event_date && r.event_date < today)
+    const pastLaunched = launched.filter(r => needsReport(r) && r.event_date && r.event_date < today)
     return {
       total: scoped.length,
       active: active.length,
@@ -198,7 +198,7 @@ export default function Dashboard({ rows: allRows, loading, onOpenLaunches }: { 
   const attention = useMemo(() => {
     const overdue = allRows.filter(r => r.status === 'в показе' && r.event_date && r.event_date < today)
     const notLaunched = allRows.filter(r => !r.is_launched && r.status === 'в показе' && r.event_date && r.event_date >= today)
-    const noReport = allRows.filter(r => r.is_launched && !r.is_reported && r.event_date && r.event_date < today && r.event_date >= shiftDays(today, -30))
+    const noReport = allRows.filter(r => needsReport(r) && r.is_launched && !r.is_reported && r.event_date && r.event_date < today && r.event_date >= shiftDays(today, -30))
     return { overdue, notLaunched, noReport }
   }, [allRows, today])
 
