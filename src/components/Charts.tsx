@@ -20,12 +20,14 @@ function useWidth<T extends HTMLElement>() {
   return [ref, w] as const
 }
 
+/** Верх шкали з «круглим» кроком між 4 поділками (1/2/5 × 10ⁿ), щоб підписи не округлювались. */
 function niceMax(v: number) {
   if (v <= 0) return 1
-  const p = Math.pow(10, Math.floor(Math.log10(v)))
-  const n = v / p
-  const step = n <= 1 ? 1 : n <= 2 ? 2 : n <= 2.5 ? 2.5 : n <= 5 ? 5 : 10
-  return step * p
+  const raw = v / 4
+  const p = Math.pow(10, Math.floor(Math.log10(raw)))
+  const n = raw / p
+  const step = (n <= 1 ? 1 : n <= 2 ? 2 : n <= 5 ? 5 : 10) * p
+  return step * 4
 }
 
 /** Вертикальна стовпчикова діаграма з підказкою при наведенні. */
@@ -118,6 +120,136 @@ export function ColumnChart({
         </div>
       )}
     </div>
+  )
+}
+
+export interface StackSeries {
+  key: string
+  label: string
+  color: string // CSS-колір, напр. var(--cat-org)
+}
+
+export interface StackDatum {
+  key: string
+  label: string
+  hint?: string
+  values: Record<string, number>
+}
+
+/** Стовпчики з накопиченням (кілька серій в одному стовпчику) + легенда і підказка з розкладом. */
+export function StackedColumnChart({
+  data,
+  series,
+  height = 260,
+  format = (n: number) => String(n),
+  highlightKey,
+  onSelect,
+  ariaLabel,
+  emptyText = 'Немає даних за цей період',
+}: {
+  data: StackDatum[]
+  series: StackSeries[]
+  height?: number
+  format?: (n: number) => string
+  highlightKey?: string | null
+  onSelect?: (key: string) => void
+  ariaLabel: string
+  emptyText?: string
+}) {
+  const [ref, width] = useWidth<HTMLDivElement>()
+  const [hover, setHover] = useState<number | null>(null)
+  const totals = data.map(d => series.reduce((s, sr) => s + (d.values[sr.key] ?? 0), 0))
+  const max0 = niceMax(Math.max(0, ...totals))
+  const tickFmt = (v: number) => (max0 >= 10000 && v > 0 ? format(v / 1000) + 'k' : format(v))
+  const longest = Math.max(...[0, 0.25, 0.5, 0.75, 1].map(t => tickFmt(t * max0).length))
+  const pad = { top: 16, right: 8, bottom: 28, left: 14 + longest * 6.6 }
+  const iw = width - pad.left - pad.right
+  const ih = height - pad.top - pad.bottom
+  const ticks = [0, 0.25, 0.5, 0.75, 1].map(t => t * max0)
+  const band = iw / Math.max(1, data.length)
+  const barW = Math.max(4, Math.min(44, band * 0.62))
+  const y = (v: number) => pad.top + ih - (v / max0) * ih
+  const labelEvery = band < 40 ? Math.ceil(40 / band) : 1
+  const GAP = 2 // зазор кольору фону між сегментами
+  const used = series.filter(sr => data.some(d => (d.values[sr.key] ?? 0) > 0))
+
+  return (
+    <>
+      {used.length > 0 && (
+        <ul className="chart-legend">
+          {used.map(sr => <li key={sr.key}><i style={{ background: sr.color }} />{sr.label}</li>)}
+        </ul>
+      )}
+      <div className="chart" ref={ref} style={{ height }}>
+        {width > 0 && totals.every(t => !t) && <div className="chart-empty">{emptyText}</div>}
+        {width > 0 && totals.some(t => t) && (
+          <svg width={width} height={height} role="img" aria-label={ariaLabel}>
+            {ticks.map(t => (
+              <g key={t}>
+                <line x1={pad.left} x2={width - pad.right} y1={y(t)} y2={y(t)} className={t === 0 ? 'axis' : 'grid'} />
+                <text x={pad.left - 8} y={y(t)} dy="0.32em" textAnchor="end" className="tick">{tickFmt(t)}</text>
+              </g>
+            ))}
+            {data.map((d, i) => {
+              const x = pad.left + band * i + (band - barW) / 2
+              const dim = highlightKey && highlightKey !== d.key
+              const segs = used.map(sr => ({ sr, v: d.values[sr.key] ?? 0 })).filter(s => s.v > 0)
+              let acc = 0
+              return (
+                <g key={d.key} className={dim ? 'seg-dim' : hover === i ? 'seg-hover' : undefined}>
+                  {segs.map((s, j) => {
+                    const y0 = y(acc)
+                    acc += s.v
+                    const y1 = y(acc)
+                    const isTop = j === segs.length - 1
+                    const bottom = j === 0 ? y0 : y0 - GAP / 2
+                    const top = isTop ? y1 : y1 + GAP / 2
+                    const h = bottom - top
+                    if (h <= 0.5) return null
+                    const r = isTop ? Math.min(4, h, barW / 2) : 0
+                    const path = r
+                      ? `M${x},${bottom} V${top + r} Q${x},${top} ${x + r},${top} H${x + barW - r} Q${x + barW},${top} ${x + barW},${top + r} V${bottom} Z`
+                      : `M${x},${bottom} V${top} H${x + barW} V${bottom} Z`
+                    return <path key={s.sr.key} d={path} style={{ fill: s.sr.color }} />
+                  })}
+                  {i % labelEvery === 0 && (
+                    <text x={pad.left + band * i + band / 2} y={height - 8} textAnchor="middle" className="tick">{d.label}</text>
+                  )}
+                  <rect
+                    x={pad.left + band * i}
+                    y={pad.top}
+                    width={band}
+                    height={ih}
+                    fill="transparent"
+                    style={{ cursor: onSelect ? 'pointer' : 'default' }}
+                    onMouseEnter={() => setHover(i)}
+                    onMouseLeave={() => setHover(null)}
+                    onClick={() => onSelect?.(d.key)}
+                  />
+                </g>
+              )
+            })}
+          </svg>
+        )}
+        {hover !== null && data[hover] && totals[hover] > 0 && (
+          <div
+            className="tooltip wide"
+            style={{
+              left: Math.min(width - 230, Math.max(0, pad.left + band * hover + band / 2 - 115)),
+              top: Math.max(0, Math.min(height - 150, y(totals[hover]) - 150)),
+            }}
+          >
+            <div className="tt-title">{data[hover].hint ?? data[hover].label}</div>
+            <ul className="tt-rows">
+              {[...used].reverse().filter(sr => (data[hover].values[sr.key] ?? 0) > 0).map(sr => (
+                <li key={sr.key}><i className="tt-sw" style={{ background: sr.color }} /><span>{sr.label}</span><span>{format(data[hover].values[sr.key] ?? 0)}</span></li>
+              ))}
+              <li className="tt-total"><i /><span>Разом</span><span>{format(totals[hover])}</span></li>
+            </ul>
+          </div>
+        )}
+      </div>
+    </>
   )
 }
 
