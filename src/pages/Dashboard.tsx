@@ -61,11 +61,6 @@ export default function Dashboard({ rows: allRows, loading, onOpenLaunches }: { 
     return months.map(k => ({ key: k, label: monthLabel(k), hint: monthLabel(k, true), value: m.get(k) ?? 0 }))
   }, [base, months])
 
-  const spentByMonth: Datum[] = useMemo(() => {
-    const m = group(base, r => monthKey(r.event_date), r => r.spent_usd ?? 0)
-    return months.map(k => ({ key: k, label: monthLabel(k), hint: monthLabel(k, true), value: Math.round(m.get(k) ?? 0) }))
-  }, [base, months])
-
   // Витрати по роках таблиці — з урахуванням фільтрів типу РК і міста, але по всіх роках
   const spentByYear = useMemo(() => {
     const list = allRows.filter(r => (!type || r.campaign_type === type) && (!city || r.city === city))
@@ -93,7 +88,7 @@ export default function Dashboard({ rows: allRows, loading, onOpenLaunches }: { 
     }
     const data: StackDatum[] = months.map(k => {
       const v = m.get(k) ?? {}
-      return { key: k, label: monthLabel(k), hint: monthLabel(k, true), values: Object.fromEntries(Object.entries(v).map(([c, n]) => [c, Math.round(n)])) }
+      return { key: k, label: monthLabel(k), hint: monthLabel(k, true), values: Object.fromEntries(Object.entries(v).map(([c, n]) => [c, Math.round(n)])), total: Math.round(Object.values(v).reduce((a, n) => a + n, 0)) }
     })
     const series = BUDGET_CATEGORIES.filter(c => c.key !== 'other' || data.some(d => d.values.other))
     return { data, series }
@@ -221,33 +216,6 @@ export default function Dashboard({ rows: allRows, loading, onOpenLaunches }: { 
         </div>
       </section>
 
-      <section className="card">
-        <div className="card-head">
-          <h3>Витрати Meta по роках, $</h3>
-          <span className="muted small">разом {fmtUsd(Math.round(spentByYear.sum))}{type || city ? ' · з урахуванням фільтрів' : ''} · клік — обрати рік</span>
-        </div>
-        <ul className="year-spend">
-          {spentByYear.items.map(i => (
-            <li key={i.year}>
-              <button
-                type="button"
-                className={'ys-row' + (year === String(i.year) ? ' active' : '') + (year && year !== String(i.year) ? ' dim' : '')}
-                onClick={() => { setYearSel(String(i.year)); setMonth('') }}
-                title={`Таблиця ${i.year}: ${fmtUsd(Math.round(i.spent))}, дані по ${i.withSpent} з ${i.total} запусків`}
-              >
-                <span className="ys-year">{i.year}</span>
-                <span className="ys-track"><span className="ys-fill" style={{ width: `${(i.spent / spentByYear.max) * 100}%` }} /></span>
-                <span className="ys-value">{fmtUsd(Math.round(i.spent))}</span>
-                <span className="ys-cov muted small">{fmtNum(i.withSpent)} з {fmtNum(i.total)} запусків</span>
-              </button>
-            </li>
-          ))}
-        </ul>
-        {spentByYear.items.some(i => i.year <= 2023) && (
-          <p className="muted small ys-note">Meta зберігає статистику лише з 14.10.2023, тому за 2023 рік витрати неповні.</p>
-        )}
-      </section>
-
       {(attention.overdue.length > 0 || attention.notLaunched.length > 0 || attention.noReport.length > 0) && (
         <section className="card attention">
           <h3><Icon name="alert" /> Потребують уваги</h3>
@@ -260,56 +228,69 @@ export default function Dashboard({ rows: allRows, loading, onOpenLaunches }: { 
         </section>
       )}
 
-      <section className="grid-2">
-        <div className="card">
-          <div className="card-head">
-            <h3>Запуски за місяцем події</h3>
-            <span className="muted small">клік — фільтр місяця</span>
-          </div>
-          <ColumnChart data={byMonth} ariaLabel="Кількість запусків за місяцем події" highlightKey={month || null} onSelect={k => setMonth(month === k ? '' : k)} />
-        </div>
-        <div className="card">
-          <div className="card-head">
-            <h3>Витрати Meta за місяцем події, $</h3>
-            <span className="muted small">з колонки «Витрачено, $»</span>
-          </div>
-          <ColumnChart data={spentByMonth} emptyText="Немає даних про витрати Meta за цей період" ariaLabel="Витрати в доларах за місяцем події" format={n => '$' + fmtNum(n, n % 1 ? 1 : 0)} highlightKey={month || null} onSelect={k => setMonth(month === k ? '' : k)} />
-        </div>
-      </section>
+      <h2 className="section-title">Витрати Meta</h2>
 
-      <section className="card">
-        <div className="card-head">
-          <h3>Витрати Meta за категоріями бюджету, $</h3>
-          <span className="muted small">разом {fmtUsd(Math.round(spentByBudget.total))} · за обраним роком і фільтрами</span>
-        </div>
-        {spentByBudget.total ? (
-          <ul className="budget-cats">
-            {spentByBudget.data.map(d => {
-              const pct = spentByBudget.total ? (d.value / spentByBudget.total) * 100 : 0
-              return (
-                <li key={d.key} className={'bc-row bc-' + d.key} title={`${d.label}: ${fmtUsd(d.value)} · ${d.hint}`}>
-                  <span className="bc-label">{d.label}</span>
-                  <span className="bc-track"><span className="bc-fill" style={{ width: `${pct}%` }} /></span>
-                  <span className="bc-value">{fmtUsd(d.value)}</span>
-                  <span className="bc-share muted small">{pct.toFixed(1).replace('.', ',')}%</span>
-                </li>
-              )
-            })}
+      <section className="grid-2 spend-overview">
+        <div className="card">
+          <div className="card-head">
+            <h3>По роках, $</h3>
+            <span className="muted small">разом {fmtUsd(Math.round(spentByYear.sum))}{type || city ? ' · з урахуванням фільтрів' : ''} · клік — обрати рік</span>
+          </div>
+          <ul className="year-spend">
+            {spentByYear.items.map(i => (
+              <li key={i.year}>
+                <button
+                  type="button"
+                  className={'ys-row' + (year === String(i.year) ? ' active' : '') + (year && year !== String(i.year) ? ' dim' : '')}
+                  onClick={() => { setYearSel(String(i.year)); setMonth('') }}
+                  title={`Таблиця ${i.year}: ${fmtUsd(Math.round(i.spent))}, дані по ${i.withSpent} з ${i.total} запусків`}
+                >
+                  <span className="ys-year">{i.year}</span>
+                  <span className="ys-track"><span className="ys-fill" style={{ width: `${(i.spent / spentByYear.max) * 100}%` }} /></span>
+                  <span className="ys-value">{fmtUsd(Math.round(i.spent))}</span>
+                  <span className="ys-cov muted small">{fmtNum(i.withSpent)} з {fmtNum(i.total)} запусків</span>
+                </button>
+              </li>
+            ))}
           </ul>
-        ) : (
-          <p className="muted">Немає даних про витрати Meta за цей період</p>
-        )}
+          {spentByYear.items.some(i => i.year <= 2023) && (
+            <p className="muted small ys-note">Meta зберігає статистику лише з 14.10.2023, тому за 2023 рік витрати неповні.</p>
+          )}
+        </div>
+        <div className="card">
+          <div className="card-head">
+            <h3>За категоріями бюджету, $</h3>
+            <span className="muted small">разом {fmtUsd(Math.round(spentByBudget.total))} · за обраним роком і фільтрами</span>
+          </div>
+          {spentByBudget.total ? (
+            <ul className="budget-cats">
+              {spentByBudget.data.map(d => {
+                const pct = spentByBudget.total ? (d.value / spentByBudget.total) * 100 : 0
+                return (
+                  <li key={d.key} className={'bc-row bc-' + d.key} title={`${d.label}: ${fmtUsd(d.value)} · ${d.hint}`}>
+                    <span className="bc-label">{d.label}</span>
+                    <span className="bc-track"><span className="bc-fill" style={{ width: `${pct}%` }} /></span>
+                    <span className="bc-value">{fmtUsd(d.value)}</span>
+                    <span className="bc-share muted small">{pct.toFixed(1).replace('.', ',')}%</span>
+                  </li>
+                )
+              })}
+            </ul>
+          ) : (
+            <p className="muted">Немає даних про витрати Meta за цей період</p>
+          )}
+        </div>
       </section>
 
       <section className="card">
         <div className="card-head">
-          <h3>Витрати Meta за категоріями бюджету по місяцях, $</h3>
+          <h3>Категорії бюджету по місяцях, $</h3>
           <span className="muted small">за місяцем події · клік — фільтр місяця</span>
         </div>
         <StackedColumnChart
           data={budgetByMonth.data}
           series={budgetByMonth.series}
-          height={280}
+          height={260}
           emptyText="Немає даних про витрати Meta за цей період"
           ariaLabel="Витрати Meta в доларах за місяцем події з розбивкою за категоріями бюджету"
           format={n => '$' + fmtNum(n)}
@@ -320,7 +301,7 @@ export default function Dashboard({ rows: allRows, loading, onOpenLaunches }: { 
 
       <section className="card">
         <div className="card-head">
-          <h3>Витрати Meta по містах, $</h3>
+          <h3>По містах, $</h3>
           <span className="muted small">
             {spentByCity.cities > spentByCity.top.length ? `топ-${spentByCity.top.length} з ${spentByCity.cities} міст` : `${spentByCity.cities} міст`} · разом {fmtUsd(Math.round(spentByCity.total))} · клік — фільтр
           </span>
@@ -332,6 +313,16 @@ export default function Dashboard({ rows: allRows, loading, onOpenLaunches }: { 
         ) : (
           <p className="muted">Немає даних про витрати Meta за цей період</p>
         )}
+      </section>
+
+      <h2 className="section-title">Запуски</h2>
+
+      <section className="card">
+        <div className="card-head">
+          <h3>За місяцем події</h3>
+          <span className="muted small">кількість запусків · клік — фільтр місяця</span>
+        </div>
+        <ColumnChart data={byMonth} ariaLabel="Кількість запусків за місяцем події" highlightKey={month || null} onSelect={k => setMonth(month === k ? '' : k)} />
       </section>
 
       <section className="grid-3">
@@ -363,8 +354,7 @@ export default function Dashboard({ rows: allRows, loading, onOpenLaunches }: { 
               return (
                 <li key={r.id}>
                   <div className={'days ' + (d !== null && d <= 3 ? 'soon' : '')}>
-                    <b>{d === 0 ? 'сьогодні' : d}</b>
-                    {d !== 0 && <span>{plural(d ?? 0, 'день', 'дні', 'днів')}</span>}
+                    {d === 0 ? <b className="days-today">сьогодні</b> : <><b>{d}</b><span>{plural(d ?? 0, 'день', 'дні', 'днів')}</span></>}
                   </div>
                   <div className="up-main">
                     <b>{r.event_name}</b>
@@ -392,11 +382,22 @@ function Kpi({ label, value, sub, accent }: { label: string; value: string; sub?
 }
 
 function AttentionItem({ tone, count, title, items }: { tone: string; count: number; title: string; items: Launch[] }) {
+  if (!count)
+    return (
+      <div className="att att-zero">
+        <div className="att-summary">
+          <span className="att-count">0</span>
+          <span className="att-title">{title}</span>
+          <Icon name="check" size={16} className="att-ok" />
+        </div>
+      </div>
+    )
   return (
     <details className={'att att-' + tone}>
       <summary>
         <span className="att-count">{count}</span>
         <span className="att-title">{title}</span>
+        <Icon name="arrowRight" size={16} className="att-chev" />
       </summary>
       <ul>
         {items.slice(0, 15).map(r => (

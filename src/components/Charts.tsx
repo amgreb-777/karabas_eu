@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { fmtNum } from '../lib/format'
 
 export interface Datum {
   key: string
@@ -134,6 +135,7 @@ export interface StackDatum {
   label: string
   hint?: string
   values: Record<string, number>
+  total?: number // точна сума (сегменти можуть бути округлені окремо)
 }
 
 /** Стовпчики з накопиченням (кілька серій в одному стовпчику) + легенда і підказка з розкладом. */
@@ -172,6 +174,8 @@ export function StackedColumnChart({
   const labelEvery = band < 40 ? Math.ceil(40 / band) : 1
   const GAP = 2 // зазор кольору фону між сегментами
   const used = series.filter(sr => data.some(d => (d.values[sr.key] ?? 0) > 0))
+  const peak = totals.reduce((m, t, i) => (t > totals[m] ? i : m), 0)
+  const totalOf = (i: number) => data[i].total ?? totals[i]
 
   return (
     <>
@@ -212,6 +216,9 @@ export function StackedColumnChart({
                       : `M${x},${bottom} V${top} H${x + barW} V${bottom} Z`
                     return <path key={s.sr.key} d={path} style={{ fill: s.sr.color }} />
                   })}
+                  {i === peak && hover === null && totals[i] > 0 && (
+                    <text x={x + barW / 2} y={y(totals[i]) - 6} textAnchor="middle" className="bar-label">{format(totalOf(i))}</text>
+                  )}
                   {i % labelEvery === 0 && (
                     <text x={pad.left + band * i + band / 2} y={height - 8} textAnchor="middle" className="tick">{d.label}</text>
                   )}
@@ -244,7 +251,7 @@ export function StackedColumnChart({
               {[...used].reverse().filter(sr => (data[hover].values[sr.key] ?? 0) > 0).map(sr => (
                 <li key={sr.key}><i className="tt-sw" style={{ background: sr.color }} /><span>{sr.label}</span><span>{format(data[hover].values[sr.key] ?? 0)}</span></li>
               ))}
-              <li className="tt-total"><i /><span>Разом</span><span>{format(totals[hover])}</span></li>
+              <li className="tt-total"><i /><span>Разом</span><span>{format(totalOf(hover))}</span></li>
             </ul>
           </div>
         )}
@@ -291,14 +298,12 @@ export function Meter({ value, total, label }: { value: number; total: number; l
   const pct = total ? Math.round((value / total) * 100) : 0
   return (
     <div className="meter">
-      <div className="meter-head">
-        <span>{label}</span>
-        <b>{pct}%</b>
-      </div>
+      <span className="kpi-label">{label}</span>
+      <span className="kpi-value">{pct}%</span>
       <div className="meter-track" role="meter" aria-valuemin={0} aria-valuemax={total} aria-valuenow={value} aria-label={label}>
         <span style={{ width: `${pct}%` }} />
       </div>
-      <div className="meter-foot muted small">{value} з {total}</div>
+      <span className="kpi-sub">{fmtNum(value)} з {fmtNum(total)}</span>
     </div>
   )
 }
