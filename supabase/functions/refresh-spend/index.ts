@@ -13,34 +13,52 @@ function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), { status, headers: { ...cors, 'Content-Type': 'application/json' } })
 }
 
-const GRAPH = `https://graph.facebook.com/${Deno.env.get('META_API_VERSION') ?? 'v23.0'}`
-const CHUNK = 50 // ліміт Graph API на кількість ids в одному запиті
+const GRAPH = `https://graph.facebook.com/${Deno.env.get('META_API_VERSION') ?? 'v26.0'}`
+const CHUNK = 100 // ID груп в одному фільтрі
 
-type Insights = { insights?: { data?: { spend?: string }[] } }
+// Рекламні кабінети за форматом ID групи (як і в посиланнях на Ads Manager)
+const ACCOUNTS: [RegExp, string][] = [
+  [/^1202\d{14}$/, '1065768749678462'],
+  [/^\d{13,14}$/, '2561727168288'],
+]
 
-/** Витрати за весь час по групах оголошень: id -> USD. Недоступні групи потрапляють у failed. */
+type Row = { adset_id?: string; spend?: string }
+
+/** Витрати за весь час по групах оголошень: id -> USD (групи без показів у відповідь не потрапляють). */
 async function fetchSpend(ids: string[], token: string) {
   const spend = new Map<string, number>()
   const failed: { id: string; error: string }[] = []
-  const url = (list: string[]) =>
-    `${GRAPH}/?ids=${list.join(',')}&fields=${encodeURIComponent('insights.date_preset(maximum){spend}')}&access_token=${encodeURIComponent(token)}`
-  const take = (id: string, row: Insights) => spend.set(id, Number(row?.insights?.data?.[0]?.spend ?? 0))
+  const byAccount = new Map<string, string[]>()
+  for (const id of ids) {
+    const acc = ACCOUNTS.find(([re]) => re.test(id))?.[1]
+    if (!acc) failed.push({ id, error: 'Невідомий рекламний кабінет' })
+    else byAccount.set(acc, [...(byAccount.get(acc) ?? []), id])
+  }
 
-  for (let i = 0; i < ids.length; i += CHUNK) {
-    const part = ids.slice(i, i + CHUNK)
-    const res = await fetch(url(part))
-    const body = await res.json()
-    if (res.ok) {
-      for (const id of part) if (body[id]) take(id, body[id])
-      continue
-    }
-    if (body?.error?.code === 190) throw new Error('Токен Meta недійсний або прострочений — оновіть секрет META_ACCESS_TOKEN')
-    // Одна недоступна група валить весь пакет — перепитуємо поштучно
-    for (const id of part) {
-      const r = await fetch(url([id]))
-      const b = await r.json()
-      if (r.ok && b[id]) take(id, b[id])
-      else failed.push({ id, error: b?.error?.message ?? `HTTP ${r.status}` })
+  for (const [acc, list] of byAccount) {
+    for (let i = 0; i < list.length; i += CHUNK) {
+      const part = list.slice(i, i + CHUNK)
+      const params = new URLSearchParams({
+        level: 'adset',
+        date_preset: 'maximum',
+        fields: 'adset_id,spend',
+        filtering: JSON.stringify([{ field: 'adset.id', operator: 'IN', value: part }]),
+        limit: '500',
+        access_token: token,
+      })
+      let next: string | null = `${GRAPH}/act_${acc}/insights?${params}`
+      while (next) {
+        const res = await fetch(next)
+        const body = await res.json()
+        if (!res.ok) {
+          if (body?.error?.code === 190) throw new Error('Токен Meta недійсний або прострочений — оновіть секрет META_ACCESS_TOKEN')
+          const error = body?.error?.message ?? `HTTP ${res.status}`
+          for (const id of part) failed.push({ id, error })
+          break
+        }
+        for (const r of (body.data ?? []) as Row[]) if (r.adset_id) spend.set(r.adset_id, Number(r.spend ?? 0))
+        next = body.paging?.next ?? null
+      }
     }
   }
   return { spend, failed }
@@ -85,9 +103,12 @@ Deno.serve(async req => {
   let updated = 0
   let total = 0
   for (const r of rows) {
-    const v = result.spend.get(r.adset_id!.trim())
-    if (v === undefined) continue
-    const spent = Math.round(v * 100) / 100
+    const id = r.adset_id!.trim()
+    if (result.failed.some(f => f.id === id)) continue
+    // Немає рядка в статистиці = показів ще не було; наявну ненульову суму не затираємо
+    const v = result.spend.get(id)
+    if (v === undefined && Number(r.spent_usd) > 0) continue
+    const spent = Math.round((v ?? 0) * 100) / 100
     total += spent
     const patch: Record<string, unknown> = { spent_synced_at: now }
     if (Number(r.spent_usd) !== spent || r.spent_usd === null) {
@@ -98,5 +119,7 @@ Deno.serve(async req => {
     if (upErr) return json({ error: upErr.message }, 500)
   }
 
+  if (ids.length && result.failed.length === ids.length)
+    return json({ error: `Meta не повернула дані: ${result.failed[0].error}`, failed: result.failed }, 502)
   return json({ checked: rows.length, adsets: ids.length, updated, total: Math.round(total * 100) / 100, failed: result.failed, synced_at: now })
 })
