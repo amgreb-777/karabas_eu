@@ -15,6 +15,12 @@ export function fmtDate(iso: string | null | undefined, short = false): string {
   return short ? `${d}.${m}` : `${d}.${m}.${y}`
 }
 
+export function fmtDateTime(iso: string): string {
+  const d = new Date(iso)
+  const p = (n: number) => String(n).padStart(2, '0')
+  return `${p(d.getDate())}.${p(d.getMonth() + 1)} ${p(d.getHours())}:${p(d.getMinutes())}`
+}
+
 export function daysUntil(iso: string | null): number | null {
   if (!iso) return null
   const a = new Date(todayISO() + 'T00:00:00Z').getTime()

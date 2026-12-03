@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
+import { supabase } from '../supabase'
 import type { Launch, LaunchDraft } from '../types'
-import { adsManagerUrl, daysUntil, download, fmtDate, fmtNum, fmtUsd, monthKey, monthLabel, toCsv, todayISO } from '../lib/format'
+import { adsManagerUrl, daysUntil, download, fmtDate, fmtDateTime, fmtNum, fmtUsd, monthKey, monthLabel, toCsv, todayISO } from '../lib/format'
 import { Icon } from '../components/Icon'
 import LaunchEditor from '../components/LaunchEditor'
 import ReportButton from '../components/ReportButton'
@@ -17,6 +18,7 @@ interface Props {
   create: (d: LaunchDraft) => Promise<Launch>
   remove: (id: number) => Promise<void>
   reports: ReportsApi
+  reload?: () => Promise<void> | void
 }
 
 const PAGE_SIZES = [25, 50, 100, 200]
@@ -29,7 +31,9 @@ function loadPrefs() {
   }
 }
 
-export default function Launches({ rows, loading, canEdit, update, create, remove, reports }: Props) {
+export default function Launches({ rows, loading, canEdit, update, create, remove, reports, reload }: Props) {
+  const [syncing, setSyncing] = useState(false)
+  const lastSync = useMemo(() => rows.reduce<string | null>((m, r) => (r.spent_synced_at && (!m || r.spent_synced_at > m) ? r.spent_synced_at : m), null), [rows])
   const prefs = useMemo(loadPrefs, [])
   const [q, setQ] = useState('')
   const years = useMemo(() => [...new Set(rows.map(r => r.year))].sort((a, b) => b - a), [rows])
@@ -130,6 +134,27 @@ export default function Launches({ rows, loading, canEdit, update, create, remov
     setToast('Звіт додано')
   }
 
+  async function syncSpend() {
+    setSyncing(true)
+    try {
+      const { data, error } = await supabase.functions.invoke('refresh-spend', { body: {} })
+      if (error) {
+        let msg = error.message
+        try {
+          msg = (await (error as { context?: Response }).context?.json())?.error ?? msg
+        } catch { /* тіло без JSON */ }
+        throw new Error(msg)
+      }
+      await reload?.()
+      const failed = data.failed?.length ? `, не знайдено груп: ${data.failed.length}` : ''
+      setToast(`Витрати оновлено: ${data.checked} подій, змінено ${data.updated}, разом ${fmtUsd(data.total)}${failed}`)
+    } catch (e) {
+      setToast('Не вдалося оновити витрати: ' + (e as Error).message)
+    } finally {
+      setSyncing(false)
+    }
+  }
+
   const reportBtn = (r: Launch, labelled?: boolean) => (
     <ReportButton
       reports={reports.byLaunch.get(r.id)}
@@ -184,12 +209,24 @@ export default function Launches({ rows, loading, canEdit, update, create, remov
       <div className="page-head">
         <div>
           <h1>Запуски</h1>
-          <p className="muted">{loading ? 'Завантаження…' : `${fmtNum(filtered.length)} з ${fmtNum(rows.length)} записів`}</p>
+          <p className="muted">{loading ? 'Завантаження…' : `${fmtNum(filtered.length)} з ${fmtNum(rows.length)} записів`}
+            {!loading && lastSync && <span className="hide-sm"> · витрати з Meta: {fmtDateTime(lastSync)}</span>}</p>
         </div>
         <div className="head-actions">
           <button className="btn" onClick={() => download(`zapusky-karabas-${year || 'vsi'}-${today}.csv`, toCsv(filtered))} title="Експорт відфільтрованих рядків у CSV">
             <Icon name="download" /><span className="hide-sm">CSV</span>
           </button>
+          {canEdit && (
+            <button
+              className={'btn' + (syncing ? ' is-busy' : '')}
+              disabled={syncing}
+              onClick={syncSpend}
+              aria-label="Оновити витрати з Meta Ads"
+              title={'Підтягнути фактичні витрати з Meta Ads для майбутніх подій' + (lastSync ? `\nОстаннє оновлення: ${fmtDateTime(lastSync)}` : '')}
+            >
+              <Icon name="refresh" className={syncing ? 'spin' : undefined} /><span className="hide-sm">{syncing ? 'Оновлюю…' : 'Оновити витрати'}</span>
+            </button>
+          )}
           {canEdit && (
             <button className="btn primary" onClick={() => { setNewSeed(null); setEditing('new') }}>
               <Icon name="plus" />Новий запуск
@@ -390,7 +427,7 @@ export default function Launches({ rows, loading, canEdit, update, create, remov
             setEditing(null)
           }}
           onDuplicate={editing === 'new' ? undefined : () => {
-            const { id: _i, row_no: _r, year: _y, created_at: _c, updated_at: _u, adset_id: _a, ads_manager_url: _am, spent_usd: _s, first_impression_date: _f, last_impression_date: _l, meta_status: _m, meta_comment: _mc, meta_ad_link: _ml, ...rest } = editing
+            const { id: _i, row_no: _r, year: _y, created_at: _c, updated_at: _u, adset_id: _a, ads_manager_url: _am, spent_usd: _s, spent_synced_at: _ss, first_impression_date: _f, last_impression_date: _l, meta_status: _m, meta_comment: _mc, meta_ad_link: _ml, ...rest } = editing
             setNewSeed({ ...rest, is_launched: false, is_reported: false, status: 'в показе', task_date: todayISO(), source: 'app' })
             setEditing('new')
           }}
