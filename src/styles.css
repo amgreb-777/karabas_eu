@@ -245,6 +245,9 @@ input[type='checkbox'] { width: 18px; height: 18px; accent-color: var(--accent);
 .ys-value { font-weight: 650; font-size: 14px; text-align: right; font-variant-numeric: tabular-nums; }
 .ys-cov { text-align: right; }
 .ys-note { margin: 10px 8px 0; }
+.city-spend .barlist-row { grid-template-columns: minmax(110px, 220px) 1fr 96px; }
+.city-spend .barlist-value { font-variant-numeric: tabular-nums; }
+@media (max-width: 640px) { .city-spend .barlist-row { grid-template-columns: minmax(80px, 36%) 1fr 72px; } }
 @media (max-width: 640px) {
   .ys-row { grid-template-columns: 40px 1fr 84px; row-gap: 2px; }
   .ys-cov { grid-column: 2 / -1; text-align: left; }

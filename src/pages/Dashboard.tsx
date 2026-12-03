@@ -84,6 +84,20 @@ export default function Dashboard({ rows: allRows, loading, onOpenLaunches }: { 
     return [...m.entries()].sort((a, b) => b[1] - a[1]).slice(0, 10).map(([k, v]) => ({ key: k, label: k, value: v }))
   }, [rows, type, month])
 
+  // Витрати Meta по містах (фільтр міста не застосовуємо, щоб обране місто підсвічувалось серед інших)
+  const spentByCity = useMemo(() => {
+    const list = rows.filter(r => r.spent_usd != null && (!type || r.campaign_type === type) && (!month || monthKey(r.event_date) === month))
+    const sum = group(list, r => r.city, r => r.spent_usd ?? 0)
+    const cnt = group(list, r => r.city)
+    const all = [...sum.entries()].filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1])
+    const total = all.reduce((s, [, v]) => s + v, 0)
+    const top: Datum[] = all.slice(0, 15).map(([k, v]) => ({
+      key: k, label: k, value: Math.round(v),
+      hint: `${fmtNum(cnt.get(k) ?? 0)} запусків · ${total ? ((v / total) * 100).toFixed(1).replace('.', ',') : 0}% витрат`,
+    }))
+    return { top, cities: all.length, total }
+  }, [rows, type, month])
+
   const byType: Datum[] = useMemo(() => {
     const m = group(scoped, r => r.campaign_type)
     return [...m.entries()].sort((a, b) => b[1] - a[1]).map(([k, v]) => ({ key: k, label: k, value: v }))
@@ -214,6 +228,22 @@ export default function Dashboard({ rows: allRows, loading, onOpenLaunches }: { 
           </div>
           <ColumnChart data={spentByMonth} emptyText="Немає даних про витрати Meta за цей період" ariaLabel="Витрати в доларах за місяцем події" format={n => '$' + fmtNum(n, n % 1 ? 1 : 0)} highlightKey={month || null} onSelect={k => setMonth(month === k ? '' : k)} />
         </div>
+      </section>
+
+      <section className="card">
+        <div className="card-head">
+          <h3>Витрати Meta по містах, $</h3>
+          <span className="muted small">
+            {spentByCity.cities > spentByCity.top.length ? `топ-${spentByCity.top.length} з ${spentByCity.cities} міст` : `${spentByCity.cities} міст`} · разом {fmtUsd(Math.round(spentByCity.total))} · клік — фільтр
+          </span>
+        </div>
+        {spentByCity.top.length ? (
+          <div className="city-spend">
+            <BarList data={spentByCity.top} format={n => '$' + fmtNum(n)} activeKey={city} onSelect={k => setCity(city === k ? null : k)} />
+          </div>
+        ) : (
+          <p className="muted">Немає даних про витрати Meta за цей період</p>
+        )}
       </section>
 
       <section className="grid-3">
