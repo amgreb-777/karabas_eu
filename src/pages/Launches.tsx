@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { supabase } from '../supabase'
 import type { Launch, LaunchDraft } from '../types'
-import { adsManagerUrl, daysUntil, download, fmtDate, fmtDateTime, fmtNum, fmtUsd, monthKey, monthLabel, toCsv, todayISO } from '../lib/format'
+import { adsManagerUrl, daysUntil, download, fmtDate, fmtDateTime, fmtNum, fmtUsd, launchNo, monthKey, monthLabel, TEATR_SOURCE, toCsv, todayISO } from '../lib/format'
 import { Icon } from '../components/Icon'
 import LaunchEditor from '../components/LaunchEditor'
 import ReportButton from '../components/ReportButton'
@@ -52,6 +52,7 @@ export default function Launches({ rows, loading, canEdit, update, create, remov
   const [status, setStatus] = useState<string>(intent?.status ?? (intent?.openId ? '' : prefs.status ?? ''))
   const [type, setType] = useState<string>(prefs.type ?? '')
   const [city, setCity] = useState<string>('')
+  const [src, setSrc] = useState<'' | 'main' | 'teatr'>(intent?.openId || intent?.flag !== undefined ? '' : prefs.src ?? '')
   const [month, setMonth] = useState<string>('')
   const [period, setPeriod] = useState<Period>(intent?.period ?? (intent?.openId ? 'all' : prefs.period ?? 'all'))
   const [flag, setFlag] = useState<'' | 'not_launched' | 'not_reported'>(intent?.flag ?? '')
@@ -76,11 +77,11 @@ export default function Launches({ rows, loading, canEdit, update, create, remov
 
   useEffect(() => {
     try {
-      localStorage.setItem('launches-prefs', JSON.stringify({ status, type, period, sort, pageSize, year: yearSel }))
+      localStorage.setItem('launches-prefs', JSON.stringify({ status, type, period, sort, pageSize, year: yearSel, src }))
     } catch { /* ignore */ }
-  }, [status, type, period, sort, pageSize, yearSel])
+  }, [status, type, period, sort, pageSize, yearSel, src])
 
-  useEffect(() => setPage(0), [q, status, type, city, month, period, flag, sort, pageSize, year])
+  useEffect(() => setPage(0), [q, status, type, city, month, period, flag, sort, pageSize, year, src])
 
   useEffect(() => {
     if (!toast) return
@@ -99,6 +100,7 @@ export default function Launches({ rows, loading, canEdit, update, create, remov
     const out = rows.filter(r => {
       if (year && String(r.year) !== year) return false
       if (status && r.status !== status) return false
+      if (src && (r.source === TEATR_SOURCE) !== (src === 'teatr')) return false
       if (type && r.campaign_type !== type) return false
       if (city && r.city !== city) return false
       if (month && monthKey(r.event_date) !== month) return false
@@ -107,7 +109,7 @@ export default function Launches({ rows, loading, canEdit, update, create, remov
       if (flag === 'not_launched' && r.is_launched) return false
       if (flag === 'not_reported' && (r.is_reported || !r.is_launched)) return false
       if (needle) {
-        const hay = [r.row_no, r.event_name, r.city, r.campaign_type, r.adset_id, r.note, r.event_url, r.brief].join(' ').toLowerCase()
+        const hay = [launchNo(r), r.event_name, r.city, r.campaign_type, r.adset_id, r.note, r.event_url, r.brief].join(' ').toLowerCase()
         if (!hay.includes(needle)) return false
       }
       return true
@@ -122,7 +124,7 @@ export default function Launches({ rows, loading, canEdit, update, create, remov
       return (av < bv ? -1 : 1) * dir
     })
     return out
-  }, [rows, q, status, type, city, month, period, flag, sort, today, year])
+  }, [rows, q, status, type, city, month, period, flag, sort, today, year, src])
 
   const pages = Math.max(1, Math.ceil(filtered.length / pageSize))
   const visible = filtered.slice(page * pageSize, page * pageSize + pageSize)
@@ -211,9 +213,9 @@ export default function Launches({ rows, loading, canEdit, update, create, remov
     )
   }
 
-  const activeFilters = [status, type, city, month, flag].filter(Boolean).length + (period !== 'all' ? 1 : 0)
+  const activeFilters = [status, type, city, month, flag, src].filter(Boolean).length + (period !== 'all' ? 1 : 0)
   const resetFilters = () => {
-    setStatus(''); setType(''); setCity(''); setMonth(''); setPeriod('all'); setFlag(''); setQ('')
+    setStatus(''); setType(''); setCity(''); setMonth(''); setPeriod('all'); setFlag(''); setSrc(''); setQ('')
   }
 
   const Th = ({ k, children, className }: { k: SortKey; children: React.ReactNode; className?: string }) => (
@@ -278,6 +280,11 @@ export default function Launches({ rows, loading, canEdit, update, create, remov
       </div>
 
       <div className={'filters' + (showFilters ? ' open' : '')}>
+        <select value={src} onChange={e => setSrc(e.target.value as typeof src)} aria-label="Таблиця">
+          <option value="">Усі таблиці</option>
+          <option value="main">Основна таблиця</option>
+          <option value="teatr">teatr.org (додаткова)</option>
+        </select>
         <select value={status} onChange={e => setStatus(e.target.value)} aria-label="Статус">
           <option value="">Усі статуси</option>
           <option value="в показе">В показі</option>
@@ -336,7 +343,7 @@ export default function Launches({ rows, loading, canEdit, update, create, remov
               const d = daysUntil(r.event_date)
               return (
                 <tr key={r.id} onClick={() => setEditing(r)} className={r.status === 'в показе' ? 'is-active' : ''}>
-                  <td className="c-no muted">{r.row_no}{!year && <small className="yr">{r.year}</small>}</td>
+                  <td className="c-no muted">{launchNo(r)}{!year && <small className="yr">{r.year}</small>}</td>
                   <td><span className="type-tag" title={r.campaign_type ?? ''}>{r.campaign_type ?? '—'}</span></td>
                   <td className="nowrap">{fmtDate(r.start_date, true)}</td>
                   <td className="nowrap">
@@ -381,7 +388,7 @@ export default function Launches({ rows, loading, canEdit, update, create, remov
           return (
             <li key={r.id} className={'lcard card' + (r.status === 'в показе' ? ' is-active' : '')} onClick={() => setEditing(r)}>
               <div className="lcard-top">
-                <span className="muted small">{!year && `${r.year} · `}№{r.row_no} · {r.campaign_type}</span>
+                <span className="muted small">{!year && `${r.year} · `}№{launchNo(r)} · {r.campaign_type}</span>
                 <span onClick={e => e.stopPropagation()}>
                   <StatusPill status={r.status} disabled={!canEdit} onClick={() => quick(r, { status: r.status === 'в показе' ? 'стоп' : 'в показе' })} />
                 </span>
@@ -435,7 +442,7 @@ export default function Launches({ rows, loading, canEdit, update, create, remov
           onSave={async draft => {
             if (editing === 'new') {
               const created = await create(draft)
-              setToast(`Запуск №${created.row_no} створено`)
+              setToast(`Запуск №${launchNo(created)} створено`)
             } else {
               await update(editing.id, draft)
               setToast('Зміни збережено')

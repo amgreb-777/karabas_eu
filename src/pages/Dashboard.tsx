@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import type { Launch } from '../types'
 import { BarList, ColumnChart, Meter, StackedColumnChart, type Datum, type StackDatum } from '../components/Charts'
-import { daysUntil, fmtDate, fmtDateTime, fmtNum, fmtUsd, monthKey, monthLabel, todayISO } from '../lib/format'
+import { daysUntil, fmtDate, fmtDateTime, fmtNum, fmtUsd, launchNo, monthKey, monthLabel, todayISO } from '../lib/format'
 import type { LaunchesIntent } from './Launches'
 import { Icon } from '../components/Icon'
 import { BUDGET_CATEGORIES, budgetCategory } from '../lib/budget'
@@ -470,7 +470,7 @@ function AttentionItem({ tone, count, title, items, onOpen, onShowAll }: { tone:
         {items.slice(0, 15).map(r => (
           <li key={r.id}>
             <button type="button" className="att-link" onClick={() => onOpen(r.id)}>
-              <span className="muted">{r.year} №{r.row_no}</span> {r.event_name} · {r.city} · {fmtDate(r.event_date)}
+              <span className="muted">{r.year} №{launchNo(r)}</span> {r.event_name} · {r.city} · {fmtDate(r.event_date)}
             </button>
           </li>
         ))}

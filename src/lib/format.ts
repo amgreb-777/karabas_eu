@@ -15,6 +15,12 @@ export function fmtDate(iso: string | null | undefined, short = false): string {
   return short ? `${d}.${m}` : `${d}.${m}.${y}`
 }
 
+/** Додаткова таблиця teatr.org веде власну нумерацію — показуємо її з префіксом «Т». */
+export const TEATR_SOURCE = 'sheet_teatr'
+export function launchNo(l: Pick<Launch, 'row_no' | 'source'>): string {
+  return l.source === TEATR_SOURCE ? `Т${l.row_no}` : String(l.row_no)
+}
+
 export function fmtDateTime(iso: string): string {
   const d = new Date(iso)
   const p = (n: number) => String(n).padStart(2, '0')
@@ -79,7 +85,8 @@ export function adsManagerUrl(l: Pick<Launch, 'adset_id' | 'ads_manager_url'> | 
 export function toCsv(rows: Launch[]): string {
   const cols: [string, (l: Launch) => unknown][] = [
     ['Рік', l => l.year],
-    ['№', l => l.row_no],
+    ['№', l => launchNo(l)],
+    ['Таблиця', l => (l.source === TEATR_SOURCE ? 'teatr.org' : 'основна')],
     ['Тип РК', l => l.campaign_type],
     ['Задача на запуск', l => fmtDate(l.task_date)],
     ['Старт РК', l => fmtDate(l.start_date)],
