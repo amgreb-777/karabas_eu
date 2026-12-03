@@ -3,6 +3,8 @@ import type { Launch, LaunchDraft } from '../types'
 import { daysUntil, download, fmtDate, fmtNum, fmtUsd, monthKey, monthLabel, toCsv, todayISO } from '../lib/format'
 import { Icon } from '../components/Icon'
 import LaunchEditor from '../components/LaunchEditor'
+import ReportButton from '../components/ReportButton'
+import type { ReportsApi } from '../lib/useReports'
 
 type SortKey = 'row_no' | 'event_date' | 'start_date' | 'city' | 'event_name' | 'campaign_type' | 'daily_budget' | 'total_budget' | 'spent_usd' | 'status'
 type Period = 'all' | 'upcoming' | 'past'
@@ -14,6 +16,7 @@ interface Props {
   update: (id: number, p: LaunchDraft) => Promise<Launch>
   create: (d: LaunchDraft) => Promise<Launch>
   remove: (id: number) => Promise<void>
+  reports: ReportsApi
 }
 
 const PAGE_SIZES = [25, 50, 100, 200]
@@ -26,7 +29,7 @@ function loadPrefs() {
   }
 }
 
-export default function Launches({ rows, loading, canEdit, update, create, remove }: Props) {
+export default function Launches({ rows, loading, canEdit, update, create, remove, reports }: Props) {
   const prefs = useMemo(loadPrefs, [])
   const [q, setQ] = useState('')
   const years = useMemo(() => [...new Set(rows.map(r => r.year))].sort((a, b) => b - a), [rows])
@@ -120,6 +123,22 @@ export default function Launches({ rows, loading, canEdit, update, create, remov
       setToast('Не вдалося зберегти: ' + (e as Error).message)
     }
   }
+
+  async function uploadReport(r: Launch, file: File) {
+    await reports.upload(r.id, file)
+    if (!r.is_reported) await quick(r, { is_reported: true })
+    setToast('Звіт додано')
+  }
+
+  const reportBtn = (r: Launch, labelled?: boolean) => (
+    <ReportButton
+      reports={reports.byLaunch.get(r.id)}
+      canEdit={canEdit}
+      labelled={labelled}
+      onUpload={f => uploadReport(r, f)}
+      onError={m => setToast('Помилка: ' + m)}
+    />
+  )
 
   const activeFilters = [status, type, city, month, flag].filter(Boolean).length + (period !== 'all' ? 1 : 0)
   const resetFilters = () => {
@@ -225,6 +244,7 @@ export default function Launches({ rows, loading, canEdit, update, create, remov
               <Th k="spent_usd" className="num">Витрачено</Th>
               <th className="c-check">Запуск</th>
               <th className="c-check">Звіт</th>
+              <th className="c-rep">Скачати</th>
             </tr>
           </thead>
           <tbody>
@@ -260,6 +280,7 @@ export default function Launches({ rows, loading, canEdit, update, create, remov
                   <td className="c-check" onClick={e => e.stopPropagation()}>
                     <input type="checkbox" checked={r.is_reported} disabled={!canEdit} onChange={e => quick(r, { is_reported: e.target.checked })} aria-label="Звіт" />
                   </td>
+                  <td className="c-rep">{reportBtn(r)}</td>
                 </tr>
               )
             })}
@@ -296,6 +317,7 @@ export default function Launches({ rows, loading, canEdit, update, create, remov
                   <label><input type="checkbox" checked={r.is_reported} disabled={!canEdit} onChange={e => quick(r, { is_reported: e.target.checked })} />Звіт</label>
                 </span>
               </div>
+              <div className="lcard-rep">{reportBtn(r, true)}</div>
             </li>
           )
         })}
@@ -320,6 +342,9 @@ export default function Launches({ rows, loading, canEdit, update, create, remov
           launch={editing === 'new' ? null : editing}
           seed={editing === 'new' ? newSeed : null}
           canEdit={canEdit}
+          reports={editing === 'new' ? undefined : reports.byLaunch.get(editing.id)}
+          onUploadReport={editing === 'new' ? undefined : f => uploadReport(editing, f)}
+          onRemoveReport={reports.removeReport}
           suggestions={{ types, cities, events }}
           onClose={() => setEditing(null)}
           onSave={async draft => {

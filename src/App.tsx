@@ -3,6 +3,7 @@ import type { Session } from '@supabase/supabase-js'
 import { supabase } from './supabase'
 import type { Role } from './types'
 import { useLaunches } from './lib/useLaunches'
+import { useReports } from './lib/useReports'
 import Login from './pages/Login'
 import Dashboard from './pages/Dashboard'
 import Launches from './pages/Launches'
@@ -51,7 +52,9 @@ export default function App() {
     supabase.rpc('my_role').then(({ data }) => setRole((data as Role | null) ?? null))
   }, [session])
 
-  const data = useLaunches(!!session && !!role && !session.user.user_metadata?.must_change_password)
+  const enabled = !!session && !!role && !session.user.user_metadata?.must_change_password
+  const data = useLaunches(enabled)
+  const reports = useReports(enabled)
 
   if (!ready) return <div className="splash"><div className="spinner" /></div>
   if (!session) return <Login />
@@ -106,7 +109,7 @@ export default function App() {
         ) : tab === 'dashboard' ? (
           <Dashboard rows={data.rows} loading={data.loading} onOpenLaunches={() => go('launches')} />
         ) : tab === 'launches' ? (
-          <Launches {...data} canEdit={role === 'owner' || role === 'editor'} />
+          <Launches {...data} reports={reports} canEdit={role === 'owner' || role === 'editor'} />
         ) : (
           <Team role={role} myId={session.user.id} onChangePassword={() => setChangingPw(true)} />
         )}

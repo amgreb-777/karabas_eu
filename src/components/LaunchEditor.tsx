@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useState } from 'react'
-import type { Launch, LaunchDraft } from '../types'
+import type { Launch, LaunchDraft, LaunchReport } from '../types'
 import { campaignName, daysUntil, fmtDate, todayISO } from '../lib/format'
 import { Icon } from './Icon'
+import { REPORT_ACCEPT } from './ReportButton'
+import { downloadReport, openReport, uniqueLabel } from '../lib/useReports'
 
 interface Props {
   launch: Launch | null
@@ -12,6 +14,9 @@ interface Props {
   onSave: (d: LaunchDraft) => Promise<void>
   onDelete?: () => Promise<void>
   onDuplicate?: () => void
+  reports?: LaunchReport[]
+  onUploadReport?: (f: File) => Promise<void>
+  onRemoveReport?: (r: LaunchReport) => Promise<void>
 }
 
 const EMPTY: LaunchDraft = {
@@ -44,7 +49,7 @@ const EMPTY: LaunchDraft = {
 
 const EDITABLE = Object.keys(EMPTY) as (keyof LaunchDraft)[]
 
-export default function LaunchEditor({ launch, seed, canEdit, suggestions, onClose, onSave, onDelete, onDuplicate }: Props) {
+export default function LaunchEditor({ launch, seed, canEdit, suggestions, onClose, onSave, onDelete, onDuplicate, reports, onUploadReport, onRemoveReport }: Props) {
   const initial = useMemo<LaunchDraft>(() => {
     const src: LaunchDraft = launch ?? { ...EMPTY, ...(seed ?? {}) }
     const out: LaunchDraft = {}
@@ -203,6 +208,13 @@ export default function LaunchEditor({ launch, seed, canEdit, suggestions, onClo
             </div>
           </fieldset>
 
+          {launch && (
+            <fieldset>
+              <legend>Звіти (скриншоти Ads Manager)</legend>
+              <ReportsList reports={reports ?? []} canEdit={canEdit} onUpload={onUploadReport} onRemove={onRemoveReport} onError={setErr} />
+            </fieldset>
+          )}
+
           <datalist id="dl-types">{suggestions.types.map(t => <option key={t} value={t} />)}</datalist>
           <datalist id="dl-cities">{suggestions.cities.map(t => <option key={t} value={t} />)}</datalist>
           <datalist id="dl-events">{suggestions.events.map(t => <option key={t} value={t} />)}</datalist>
@@ -217,6 +229,50 @@ export default function LaunchEditor({ launch, seed, canEdit, suggestions, onClo
           {canEdit && <button className="btn primary" disabled={busy || (!dirty && !!launch)}>{busy ? 'Збереження…' : launch ? 'Зберегти' : 'Створити'}</button>}
         </footer>
       </form>
+    </div>
+  )
+}
+
+function ReportsList({ reports, canEdit, onUpload, onRemove, onError }: {
+  reports: LaunchReport[]
+  canEdit: boolean
+  onUpload?: (f: File) => Promise<void>
+  onRemove?: (r: LaunchReport) => Promise<void>
+  onError: (m: string) => void
+}) {
+  const [busy, setBusy] = useState<number | 'up' | null>(null)
+  async function run(key: number | 'up', fn: () => Promise<void>) {
+    setBusy(key)
+    try {
+      await fn()
+    } catch (e) {
+      onError((e as Error).message)
+    } finally {
+      setBusy(null)
+    }
+  }
+  return (
+    <div className="rep-list">
+      {reports.length === 0 && <p className="muted small">Звітів ще немає.</p>}
+      {reports.map((r, i) => (
+        <div key={r.id} className="rep-row">
+          <Icon name="download" size={15} />
+          <span className="rep-row-label" title={r.file_name}>{uniqueLabel(reports, i)}</span>
+          <button type="button" className="btn ghost small" disabled={busy !== null} onClick={() => run(r.id, () => downloadReport(r))}>Скачати</button>
+          <button type="button" className="btn ghost icon-only small" disabled={busy !== null} onClick={() => run(r.id, () => openReport(r))} title="Переглянути" aria-label="Переглянути"><Icon name="eye" size={15} /></button>
+          {canEdit && onRemove && (
+            <button type="button" className="btn ghost icon-only small danger" disabled={busy !== null} title="Видалити звіт" aria-label="Видалити звіт"
+              onClick={() => confirm('Видалити цей звіт?') && run(r.id, () => onRemove(r))}><Icon name="trash" size={15} /></button>
+          )}
+        </div>
+      ))}
+      {canEdit && onUpload && (
+        <label className={'btn small rep-upload' + (busy === 'up' ? ' is-busy' : '')}>
+          <Icon name="upload" size={15} /> {busy === 'up' ? 'Завантаження…' : 'Додати скриншот'}
+          <input type="file" accept={REPORT_ACCEPT} hidden disabled={busy !== null}
+            onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) run('up', () => onUpload(f)) }} />
+        </label>
+      )}
     </div>
   )
 }
