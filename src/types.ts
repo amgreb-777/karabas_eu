@@ -28,6 +28,7 @@ export interface Launch {
   first_impression_date: string | null
   last_impression_date: string | null
   spent_usd: number | null
+  spent_synced_at: string | null
   meta_comment: string | null
   source: string
   year: number

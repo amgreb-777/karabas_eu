@@ -483,3 +483,7 @@ span.rep-btn.is-empty { cursor: default; }
 .lcard-rep { gap: 8px; }
 .grid-table th.c-rep { padding: 10px 6px; font-size: 12.5px; }
 .grid-table td.c-rep { padding-left: 6px; padding-right: 6px; }
+
+/* ---- Оновлення витрат ---- */
+.icon.spin { animation: spin .9s linear infinite; }
+.btn.is-busy { opacity: .7; cursor: progress; }
