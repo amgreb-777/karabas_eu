@@ -50,6 +50,26 @@ export function campaignName(l: Partial<Launch>): string {
   return [l.campaign_type ?? '', l.city ?? '', fmtDate(l.event_date ?? null).replace('—', ''), l.event_name ?? ''].join(' / ')
 }
 
+/** Рекламні кабінети: старі ID груп (13–14 цифр) — «Karabas», нові 18-значні 1202…0409 — другий кабінет. */
+function adsAccount(id: string): [act: string, biz: string] | null {
+  if (/^1202\d{14}$/.test(id)) return ['1065768749678462', '913433918767137']
+  if (/^\d{13,14}$/.test(id)) return ['2561727168288', '1224174387620852']
+  return null
+}
+
+/** Посилання на групу оголошень в Ads Manager; збережене — пріоритетніше, якщо воно на той самий ad set. */
+export function adsManagerUrl(l: Pick<Launch, 'adset_id' | 'ads_manager_url'> | Partial<Launch>): string | null {
+  const id = (l.adset_id ?? '').trim()
+  const saved = (l.ads_manager_url ?? '').trim() || null
+  if (saved && (!id || saved.includes(id))) return saved
+  const acc = id ? adsAccount(id) : null
+  if (!acc) return saved
+  return (
+    `https://adsmanager.facebook.com/adsmanager/manage/adsets?act=${acc[0]}&business_id=${acc[1]}` +
+    `&date=2023-10-30_${todayISO()}%2Cmaximum&filter_set=SEARCH_BY_CAMPAIGN_IDS-STRING_SET%1EANY%1E%5B%22${id}%22%5D&selected_adset_ids=${id}`
+  )
+}
+
 export function toCsv(rows: Launch[]): string {
   const cols: [string, (l: Launch) => unknown][] = [
     ['Рік', l => l.year],
@@ -63,6 +83,7 @@ export function toCsv(rows: Launch[]): string {
     ['URL', l => l.event_url],
     ['Назва в рекламному кабінеті', l => campaignName(l)],
     ['ID групи (ad set)', l => l.adset_id],
+    ['Ads Manager', l => adsManagerUrl(l)],
     ['Статус', l => l.status],
     ['Добовий бюджет', l => l.daily_budget],
     ['Загальний бюджет', l => l.total_budget],

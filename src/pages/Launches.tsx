@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import type { Launch, LaunchDraft } from '../types'
-import { daysUntil, download, fmtDate, fmtNum, fmtUsd, monthKey, monthLabel, toCsv, todayISO } from '../lib/format'
+import { adsManagerUrl, daysUntil, download, fmtDate, fmtNum, fmtUsd, monthKey, monthLabel, toCsv, todayISO } from '../lib/format'
 import { Icon } from '../components/Icon'
 import LaunchEditor from '../components/LaunchEditor'
 import ReportButton from '../components/ReportButton'
@@ -140,6 +140,31 @@ export default function Launches({ rows, loading, canEdit, update, create, remov
     />
   )
 
+  const adsLink = (r: Launch, labelled?: boolean) => {
+    const url = adsManagerUrl(r)
+    if (!url)
+      return (
+        <span className="rep-btn is-empty am-btn" title="Немає ID групи (ad set)" aria-label="Немає посилання на Ads Manager">
+          <Icon name="external" size={15} />
+          {labelled && <span>Ads Manager</span>}
+        </span>
+      )
+    return (
+      <a
+        className="rep-btn am-btn"
+        href={url}
+        target="_blank"
+        rel="noreferrer"
+        onClick={e => e.stopPropagation()}
+        title={`Відкрити в Ads Manager (ad set ${r.adset_id ?? ''})`}
+        aria-label="Відкрити в Ads Manager"
+      >
+        <Icon name="external" size={15} />
+        <span>{labelled ? 'Ads Manager' : 'Ads'}</span>
+      </a>
+    )
+  }
+
   const activeFilters = [status, type, city, month, flag].filter(Boolean).length + (period !== 'all' ? 1 : 0)
   const resetFilters = () => {
     setStatus(''); setType(''); setCity(''); setMonth(''); setPeriod('all'); setFlag(''); setQ('')
@@ -244,6 +269,7 @@ export default function Launches({ rows, loading, canEdit, update, create, remov
               <Th k="spent_usd" className="num">Витрачено</Th>
               <th className="c-check">Запуск</th>
               <th className="c-check">Звіт</th>
+              <th className="c-rep" title="Посилання на групу оголошень в Ads Manager">Кабінет</th>
               <th className="c-rep">Скачати</th>
             </tr>
           </thead>
@@ -280,6 +306,7 @@ export default function Launches({ rows, loading, canEdit, update, create, remov
                   <td className="c-check" onClick={e => e.stopPropagation()}>
                     <input type="checkbox" checked={r.is_reported} disabled={!canEdit} onChange={e => quick(r, { is_reported: e.target.checked })} aria-label="Звіт" />
                   </td>
+                  <td className="c-rep">{adsLink(r)}</td>
                   <td className="c-rep">{reportBtn(r)}</td>
                 </tr>
               )
@@ -317,7 +344,7 @@ export default function Launches({ rows, loading, canEdit, update, create, remov
                   <label><input type="checkbox" checked={r.is_reported} disabled={!canEdit} onChange={e => quick(r, { is_reported: e.target.checked })} />Звіт</label>
                 </span>
               </div>
-              <div className="lcard-rep">{reportBtn(r, true)}</div>
+              <div className="lcard-rep">{adsLink(r, true)}{reportBtn(r, true)}</div>
             </li>
           )
         })}
@@ -363,7 +390,7 @@ export default function Launches({ rows, loading, canEdit, update, create, remov
             setEditing(null)
           }}
           onDuplicate={editing === 'new' ? undefined : () => {
-            const { id: _i, row_no: _r, year: _y, created_at: _c, updated_at: _u, adset_id: _a, spent_usd: _s, first_impression_date: _f, last_impression_date: _l, meta_status: _m, meta_comment: _mc, meta_ad_link: _ml, ...rest } = editing
+            const { id: _i, row_no: _r, year: _y, created_at: _c, updated_at: _u, adset_id: _a, ads_manager_url: _am, spent_usd: _s, first_impression_date: _f, last_impression_date: _l, meta_status: _m, meta_comment: _mc, meta_ad_link: _ml, ...rest } = editing
             setNewSeed({ ...rest, is_launched: false, is_reported: false, status: 'в показе', task_date: todayISO(), source: 'app' })
             setEditing('new')
           }}
