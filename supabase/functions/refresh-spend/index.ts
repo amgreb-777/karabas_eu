@@ -1,4 +1,4 @@
-// Оновлення колонки «Витрачено» з Meta Ads для майбутніх подій (event_date >= сьогодні).
+// Оновлення колонки «Витрачено» з Meta Ads для майбутніх подій і тих, що минули за останні RECENT_DAYS днів.
 // Викликати можуть власник і редактори. Токен Meta (ads_read) — у секреті META_ACCESS_TOKEN.
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts'
 import { createClient } from 'jsr:@supabase/supabase-js@2'
@@ -15,6 +15,7 @@ function json(body: unknown, status = 200) {
 
 const GRAPH = `https://graph.facebook.com/${Deno.env.get('META_API_VERSION') ?? 'v26.0'}`
 const CHUNK = 100 // ID груп в одному фільтрі
+const RECENT_DAYS = 14 // минулі події, по яких ще дотягуємо витрати
 
 // Рекламні кабінети за форматом ID групи (як і в посиланнях на Ads Manager)
 const ACCOUNTS: [RegExp, string][] = [
@@ -83,10 +84,11 @@ Deno.serve(async req => {
   if (!token) return json({ error: 'Не налаштовано доступ до Meta: додайте секрет META_ACCESS_TOKEN у Supabase' }, 500)
 
   const today = new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Kyiv' })
+  const from = new Date(Date.parse(today) - RECENT_DAYS * 86_400_000).toISOString().slice(0, 10)
   const { data: rows, error } = await admin
     .from('launches')
     .select('id, adset_id, spent_usd')
-    .gte('event_date', today)
+    .gte('event_date', from)
     .not('adset_id', 'is', null)
     .neq('adset_id', '')
   if (error) return json({ error: error.message }, 500)
@@ -121,5 +123,5 @@ Deno.serve(async req => {
 
   if (ids.length && result.failed.length === ids.length)
     return json({ error: `Meta не повернула дані: ${result.failed[0].error}`, failed: result.failed }, 502)
-  return json({ checked: rows.length, adsets: ids.length, updated, total: Math.round(total * 100) / 100, failed: result.failed, synced_at: now })
+  return json({ from, checked: rows.length, adsets: ids.length, updated, total: Math.round(total * 100) / 100, failed: result.failed, synced_at: now })
 })
