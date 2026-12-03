@@ -473,3 +473,13 @@ legend { font-weight: 650; font-size: 13px; text-transform: uppercase; letter-sp
 .rep-row { display: flex; align-items: center; gap: 8px; padding: 6px 6px 6px 10px; border: 1px solid var(--border); border-radius: 10px; color: var(--text-2); }
 .rep-row-label { flex: 1; min-width: 0; color: var(--text); font-size: 13.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rep-upload { align-self: flex-start; cursor: pointer; gap: 6px; }
+
+/* ---- Ads Manager ---- */
+a.rep-btn { text-decoration: none; }
+.am-btn { gap: 4px; padding: 0 7px; }
+.am-btn span { font-size: 12.5px; }
+.lcard-rep .am-btn { gap: 6px; }
+span.rep-btn.is-empty { cursor: default; }
+.lcard-rep { gap: 8px; }
+.grid-table th.c-rep { padding: 10px 6px; font-size: 12.5px; }
+.grid-table td.c-rep { padding-left: 6px; padding-right: 6px; }

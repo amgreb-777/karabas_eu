@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import type { Launch, LaunchDraft, LaunchReport } from '../types'
-import { campaignName, daysUntil, fmtDate, todayISO } from '../lib/format'
+import { adsManagerUrl, campaignName, daysUntil, fmtDate, todayISO } from '../lib/format'
 import { Icon } from './Icon'
 import { REPORT_ACCEPT } from './ReportButton'
 import { downloadReport, openReport, uniqueLabel } from '../lib/useReports'
@@ -28,6 +28,7 @@ const EMPTY: LaunchDraft = {
   city: '',
   event_url: '',
   adset_id: '',
+  ads_manager_url: '',
   status: 'в показе',
   daily_budget: null,
   total_budget: null,
@@ -97,6 +98,7 @@ export default function LaunchEditor({ launch, seed, canEdit, suggestions, onClo
 
   const name = campaignName(f)
   const dleft = daysUntil(f.event_date ?? null)
+  const amUrl = adsManagerUrl(f)
   const dirty = JSON.stringify(f) !== JSON.stringify(initial)
 
   async function save(e: React.FormEvent) {
@@ -169,6 +171,7 @@ export default function LaunchEditor({ launch, seed, canEdit, suggestions, onClo
               <label className="field"><span>Старт РК</span><input {...date('start_date')} /></label>
               <label className="field span-2"><span>URL події {f.event_url && <a href={f.event_url} target="_blank" rel="noreferrer"><Icon name="external" size={13} /></a>}</span><input type="url" {...txt('event_url')} placeholder="https://…karabas.com/…" /></label>
               <label className="field"><span>ID групи (ad set)</span><input inputMode="numeric" {...txt('adset_id')} /></label>
+              <label className="field span-2"><span>Ads Manager {amUrl && <a href={amUrl} target="_blank" rel="noreferrer" title="Відкрити в Ads Manager"><Icon name="external" size={13} /></a>}</span><input type="url" {...txt('ads_manager_url')} placeholder={amUrl && !f.ads_manager_url ? 'Сформується автоматично з ID групи' : 'https://adsmanager.facebook.com/…'} /></label>
               <div className="field checks-field">
                 <label className="check"><input type="checkbox" checked={!!f.is_launched} disabled={ro} onChange={e => set('is_launched', e.target.checked)} /> Запуск</label>
                 <label className="check"><input type="checkbox" checked={!!f.is_reported} disabled={ro} onChange={e => set('is_reported', e.target.checked)} /> Звіт</label>

@@ -11,6 +11,7 @@ export interface Launch {
   city: string | null
   event_url: string | null
   adset_id: string | null
+  ads_manager_url: string | null
   status: string
   daily_budget: number | null
   total_budget: number | null
