@@ -3,6 +3,7 @@ import type { Launch } from '../types'
 import { BarList, ColumnChart, Meter, type Datum } from '../components/Charts'
 import { daysUntil, fmtDate, fmtNum, fmtUsd, monthKey, monthLabel, todayISO } from '../lib/format'
 import { Icon } from '../components/Icon'
+import { BUDGET_CATEGORIES, budgetCategory } from '../lib/budget'
 
 function group(rows: Launch[], key: (l: Launch) => string | null, val: (l: Launch) => number = () => 1) {
   const m = new Map<string, number>()
@@ -97,6 +98,33 @@ export default function Dashboard({ rows: allRows, loading, onOpenLaunches }: { 
     }))
     return { top, cities: all.length, total }
   }, [rows, type, month])
+
+  // Витрати Meta за категоріями бюджету (організатор / ТЕАТР.ОРГ / Карабас / іміджева)
+  const spentByBudget = useMemo(() => {
+    const list = scoped.filter(r => r.spent_usd != null)
+    const total = list.reduce((s, r) => s + (r.spent_usd ?? 0), 0)
+    const agg = new Map<string, { sum: number; n: number; types: Set<string> }>()
+    for (const r of list) {
+      const k = budgetCategory(r.campaign_type)
+      const e = agg.get(k) ?? { sum: 0, n: 0, types: new Set<string>() }
+      e.sum += r.spent_usd ?? 0
+      e.n++
+      if (r.campaign_type) e.types.add(r.campaign_type)
+      agg.set(k, e)
+    }
+    const data: Datum[] = BUDGET_CATEGORIES.filter(c => c.key !== 'other' || agg.get('other')?.sum)
+      .map(c => {
+        const e = agg.get(c.key)
+        const share = total && e ? ((e.sum / total) * 100).toFixed(1).replace('.', ',') : '0'
+        return {
+          key: c.key,
+          label: c.label,
+          value: Math.round(e?.sum ?? 0),
+          hint: `${fmtNum(e?.n ?? 0)} запусків · ${share}%` + (c.key === 'other' && e ? ` · типи: ${[...e.types].join(', ')}` : ''),
+        }
+      })
+    return { data, total }
+  }, [scoped])
 
   const byType: Datum[] = useMemo(() => {
     const m = group(scoped, r => r.campaign_type)
@@ -228,6 +256,30 @@ export default function Dashboard({ rows: allRows, loading, onOpenLaunches }: { 
           </div>
           <ColumnChart data={spentByMonth} emptyText="Немає даних про витрати Meta за цей період" ariaLabel="Витрати в доларах за місяцем події" format={n => '$' + fmtNum(n, n % 1 ? 1 : 0)} highlightKey={month || null} onSelect={k => setMonth(month === k ? '' : k)} />
         </div>
+      </section>
+
+      <section className="card">
+        <div className="card-head">
+          <h3>Витрати Meta за категоріями бюджету, $</h3>
+          <span className="muted small">разом {fmtUsd(Math.round(spentByBudget.total))} · за обраним роком і фільтрами</span>
+        </div>
+        {spentByBudget.total ? (
+          <ul className="budget-cats">
+            {spentByBudget.data.map(d => {
+              const pct = spentByBudget.total ? (d.value / spentByBudget.total) * 100 : 0
+              return (
+                <li key={d.key} className={'bc-row bc-' + d.key} title={`${d.label}: ${fmtUsd(d.value)} · ${d.hint}`}>
+                  <span className="bc-label">{d.label}</span>
+                  <span className="bc-track"><span className="bc-fill" style={{ width: `${pct}%` }} /></span>
+                  <span className="bc-value">{fmtUsd(d.value)}</span>
+                  <span className="bc-share muted small">{pct.toFixed(1).replace('.', ',')}%</span>
+                </li>
+              )
+            })}
+          </ul>
+        ) : (
+          <p className="muted">Немає даних про витрати Meta за цей період</p>
+        )}
       </section>
 
       <section className="card">
