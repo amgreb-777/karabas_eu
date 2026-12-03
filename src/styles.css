@@ -245,6 +245,19 @@ input[type='checkbox'] { width: 18px; height: 18px; accent-color: var(--accent);
 .ys-value { font-weight: 650; font-size: 14px; text-align: right; font-variant-numeric: tabular-nums; }
 .ys-cov { text-align: right; }
 .ys-note { margin: 10px 8px 0; }
+.budget-cats { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.bc-row { display: grid; grid-template-columns: minmax(150px, 220px) 1fr 96px 52px; align-items: center; gap: 12px; padding: 7px 8px; border-radius: 8px; }
+.bc-row:hover { background: var(--surface-2); }
+.bc-label { font-size: 13.5px; font-weight: 550; }
+.bc-track { height: 14px; background: var(--surface-2); border-radius: 0 4px 4px 0; overflow: hidden; }
+.bc-fill { display: block; height: 100%; background: var(--series-1); border-radius: 0 4px 4px 0; min-width: 2px; }
+.bc-other .bc-fill { background: var(--text-3); }
+.bc-value { font-weight: 650; font-size: 14px; text-align: right; font-variant-numeric: tabular-nums; }
+.bc-share { text-align: right; font-variant-numeric: tabular-nums; }
+@media (max-width: 640px) {
+  .bc-row { grid-template-columns: 1fr 84px 44px; row-gap: 4px; }
+  .bc-label { grid-column: 1 / -1; }
+}
 .city-spend .barlist-row { grid-template-columns: minmax(110px, 220px) 1fr 96px; }
 .city-spend .barlist-value { font-variant-numeric: tabular-nums; }
 @media (max-width: 640px) { .city-spend .barlist-row { grid-template-columns: minmax(80px, 36%) 1fr 72px; } }
