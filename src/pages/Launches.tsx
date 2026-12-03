@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { supabase } from '../supabase'
 import type { Launch, LaunchDraft } from '../types'
 import { adsManagerUrl, daysUntil, download, fmtDate, fmtDateTime, fmtNum, fmtUsd, monthKey, monthLabel, toCsv, todayISO } from '../lib/format'
@@ -10,6 +10,15 @@ import type { ReportsApi } from '../lib/useReports'
 type SortKey = 'row_no' | 'event_date' | 'start_date' | 'city' | 'event_name' | 'campaign_type' | 'daily_budget' | 'total_budget' | 'spent_usd' | 'status'
 type Period = 'all' | 'upcoming' | 'past'
 
+/** Перехід з дашборду: відкрити конкретний запуск або таблицю з готовими фільтрами. */
+export interface LaunchesIntent {
+  openId?: number
+  year?: string
+  status?: string
+  period?: Period
+  flag?: '' | 'not_launched' | 'not_reported'
+}
+
 interface Props {
   rows: Launch[]
   loading: boolean
@@ -19,6 +28,7 @@ interface Props {
   remove: (id: number) => Promise<void>
   reports: ReportsApi
   reload?: () => Promise<void> | void
+  intent?: LaunchesIntent | null
 }
 
 const PAGE_SIZES = [25, 50, 100, 200]
@@ -31,20 +41,20 @@ function loadPrefs() {
   }
 }
 
-export default function Launches({ rows, loading, canEdit, update, create, remove, reports, reload }: Props) {
+export default function Launches({ rows, loading, canEdit, update, create, remove, reports, reload, intent }: Props) {
   const [syncing, setSyncing] = useState(false)
   const lastSync = useMemo(() => rows.reduce<string | null>((m, r) => (r.spent_synced_at && (!m || r.spent_synced_at > m) ? r.spent_synced_at : m), null), [rows])
   const prefs = useMemo(loadPrefs, [])
   const [q, setQ] = useState('')
   const years = useMemo(() => [...new Set(rows.map(r => r.year))].sort((a, b) => b - a), [rows])
-  const [yearSel, setYearSel] = useState<string>(prefs.year ?? 'auto')
+  const [yearSel, setYearSel] = useState<string>(intent?.year ?? prefs.year ?? 'auto')
   const year = yearSel === 'auto' ? String(years[0] ?? '') : yearSel
-  const [status, setStatus] = useState<string>(prefs.status ?? '')
+  const [status, setStatus] = useState<string>(intent?.status ?? (intent?.openId ? '' : prefs.status ?? ''))
   const [type, setType] = useState<string>(prefs.type ?? '')
   const [city, setCity] = useState<string>('')
   const [month, setMonth] = useState<string>('')
-  const [period, setPeriod] = useState<Period>(prefs.period ?? 'all')
-  const [flag, setFlag] = useState<'' | 'not_launched' | 'not_reported'>('')
+  const [period, setPeriod] = useState<Period>(intent?.period ?? (intent?.openId ? 'all' : prefs.period ?? 'all'))
+  const [flag, setFlag] = useState<'' | 'not_launched' | 'not_reported'>(intent?.flag ?? '')
   const [sort, setSort] = useState<{ key: SortKey; dir: 1 | -1 }>(prefs.sort ?? { key: 'row_no', dir: -1 })
   const [pageSize, setPageSize] = useState<number>(prefs.pageSize ?? 50)
   const [page, setPage] = useState(0)
@@ -52,6 +62,17 @@ export default function Launches({ rows, loading, canEdit, update, create, remov
   const [newSeed, setNewSeed] = useState<LaunchDraft | null>(null)
   const [toast, setToast] = useState<string | null>(null)
   const [showFilters, setShowFilters] = useState(false)
+
+  // Відкрити запуск, обраний на дашборді, щойно він є в даних
+  const opened = useRef(false)
+  useEffect(() => {
+    if (opened.current || !intent?.openId) return
+    const r = rows.find(x => x.id === intent.openId)
+    if (r) {
+      opened.current = true
+      setEditing(r)
+    }
+  }, [rows, intent])
 
   useEffect(() => {
     try {

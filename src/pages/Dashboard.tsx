@@ -1,7 +1,8 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import type { Launch } from '../types'
 import { BarList, ColumnChart, Meter, StackedColumnChart, type Datum, type StackDatum } from '../components/Charts'
-import { daysUntil, fmtDate, fmtNum, fmtUsd, monthKey, monthLabel, todayISO } from '../lib/format'
+import { daysUntil, fmtDate, fmtDateTime, fmtNum, fmtUsd, monthKey, monthLabel, todayISO } from '../lib/format'
+import type { LaunchesIntent } from './Launches'
 import { Icon } from '../components/Icon'
 import { BUDGET_CATEGORIES, budgetCategory } from '../lib/budget'
 
@@ -15,17 +16,61 @@ function group(rows: Launch[], key: (l: Launch) => string | null, val: (l: Launc
   return m
 }
 
-export default function Dashboard({ rows: allRows, loading, onOpenLaunches }: { rows: Launch[]; loading: boolean; onOpenLaunches: () => void }) {
+const PREFS_KEY = 'dashboard-prefs'
+type Filters = { yearSel: string; month: string; type: string; city: string | null }
+function loadPrefs(): Partial<Filters> {
+  try {
+    return JSON.parse(localStorage.getItem(PREFS_KEY) || '{}')
+  } catch {
+    return {}
+  }
+}
+
+export default function Dashboard({ rows: allRows, loading, onOpenLaunches }: { rows: Launch[]; loading: boolean; onOpenLaunches: (intent?: LaunchesIntent) => void }) {
   const years = useMemo(() => [...new Set(allRows.map(r => r.year))].sort((a, b) => b - a), [allRows])
-  const [yearSel, setYearSel] = useState<string>('auto')
+  const prefs = useMemo(loadPrefs, [])
+  const [yearSel, setYearSel] = useState<string>(prefs.yearSel ?? 'auto')
   const year = yearSel === 'auto' ? String(years[0] ?? '') : yearSel
   const rows = useMemo(() => (year ? allRows.filter(r => String(r.year) === year) : allRows), [allRows, year])
-  const [month, setMonth] = useState<string>('')
-  const [type, setType] = useState<string>('')
-  const [city, setCity] = useState<string | null>(null)
+  const [month, setMonth] = useState<string>(prefs.month ?? '')
+  const [type, setType] = useState<string>(prefs.type ?? '')
+  const [city, setCity] = useState<string | null>(prefs.city ?? null)
+  // «Скинути» можна скасувати протягом кількох секунд
+  const [undo, setUndo] = useState<Filters | null>(null)
+
+  // Фільтри зберігаються між переходами на інші вкладки
+  useEffect(() => {
+    try {
+      localStorage.setItem(PREFS_KEY, JSON.stringify({ yearSel, month, type, city }))
+    } catch { /* ignore */ }
+  }, [yearSel, month, type, city])
+
+  useEffect(() => {
+    if (!undo) return
+    const t = setTimeout(() => setUndo(null), 8000)
+    return () => clearTimeout(t)
+  }, [undo])
+
+  const resetFilters = () => {
+    setUndo({ yearSel, month, type, city })
+    setMonth(''); setType(''); setCity(null)
+  }
+  const restoreFilters = () => {
+    if (!undo) return
+    setYearSel(undo.yearSel); setMonth(undo.month); setType(undo.type); setCity(undo.city)
+    setUndo(null)
+  }
+  const lastSync = useMemo(() => allRows.reduce<string | null>((m, r) => (r.spent_synced_at && (!m || r.spent_synced_at > m) ? r.spent_synced_at : m), null), [allRows])
 
   const types = useMemo(() => [...new Set(rows.map(r => r.campaign_type).filter(Boolean) as string[])].sort(), [rows])
   const months = useMemo(() => [...new Set(rows.map(r => monthKey(r.event_date)).filter(Boolean) as string[])].sort(), [rows])
+
+  // Збережений фільтр, якого вже немає в даних (інший рік, перейменований тип), не повинен «зависати»
+  useEffect(() => {
+    if (!allRows.length) return
+    if (month && !months.includes(month)) setMonth('')
+    if (type && !types.includes(type)) setType('')
+  }, [allRows.length, months, types, month, type])
 
   const base = useMemo(() => rows.filter(r => (!type || r.campaign_type === type) && (!city || r.city === city)), [rows, type, city])
   const scoped = useMemo(() => base.filter(r => !month || monthKey(r.event_date) === month), [base, month])
@@ -174,8 +219,12 @@ export default function Dashboard({ rows: allRows, loading, onOpenLaunches }: { 
       <div className="page-head">
         <div>
           <h1>Дашборд запусків</h1>
-          <p className="muted">Огляд рекламних кампаній Карабас {year ? `· таблиця ${year} року` : '· усі роки'} · оновлюється наживо</p>
+          <p className="muted">Огляд рекламних кампаній Карабас {year ? `· таблиця ${year} року` : '· усі роки'}</p>
         </div>
+        <p className="live-status muted small" role="status">
+          {loading ? <><span className="spinner tiny" aria-hidden="true" />Оновлення даних…</> : <><span className="live-dot" aria-hidden="true" />Оновлюється наживо</>}
+          {lastSync && <span className="nowrap">· витрати Meta на {fmtDateTime(lastSync)}</span>}
+        </p>
       </div>
 
       <div className="filter-bar">
@@ -202,8 +251,21 @@ export default function Dashboard({ rows: allRows, loading, onOpenLaunches }: { 
         {city && (
           <button className="chip" onClick={() => setCity(null)}>{city}<Icon name="close" size={14} /></button>
         )}
-        {filtersOn && <button className="btn ghost small" onClick={() => { setMonth(''); setType(''); setCity(null) }}>Скинути</button>}
+        {filtersOn ? (
+          <button className="btn ghost small" onClick={resetFilters}>Скинути</button>
+        ) : undo ? (
+          <button className="btn ghost small" onClick={restoreFilters}><Icon name="arrowLeft" size={16} />Повернути фільтри</button>
+        ) : null}
+        <span className="filter-hint muted small">Клік по стовпчику чи рядку графіка теж фільтрує</span>
       </div>
+
+      {allRows.length > 0 && scoped.length === 0 && (
+        <div className="card empty-filter" role="status">
+          <b>За обраними фільтрами запусків немає.</b>
+          <span className="muted">Спробуйте інший місяць чи тип РК або скиньте фільтри.</span>
+          {filtersOn && <button className="btn small" onClick={resetFilters}>Скинути фільтри</button>}
+        </div>
+      )}
 
       <section className="kpis">
         <Kpi label="Запусків" value={fmtNum(kpi.total)} sub={`${fmtNum(kpi.events)} подій · ${fmtNum(kpi.cities)} міст`} />
@@ -220,11 +282,14 @@ export default function Dashboard({ rows: allRows, loading, onOpenLaunches }: { 
         <section className="card attention">
           <h3><Icon name="alert" /> Потребують уваги</h3>
           <div className="attention-grid">
-            <AttentionItem tone="critical" count={attention.overdue.length} title="Подія минула, РК ще «в показі»" items={attention.overdue} />
-            <AttentionItem tone="warning" count={attention.notLaunched.length} title="Не відмічено «Запуск» для майбутніх подій" items={attention.notLaunched} />
-            <AttentionItem tone="serious" count={attention.noReport.length} title="Без звіту (події за останні 30 днів)" items={attention.noReport} />
+            <AttentionItem tone="critical" count={attention.overdue.length} title="Подія минула, РК ще «в показі»" items={attention.overdue}
+              onOpen={id => onOpenLaunches({ openId: id })} onShowAll={() => onOpenLaunches({ year: '', status: 'в показе', period: 'past', flag: '' })} />
+            <AttentionItem tone="warning" count={attention.notLaunched.length} title="Не відмічено «Запуск» для майбутніх подій" items={attention.notLaunched}
+              onOpen={id => onOpenLaunches({ openId: id })} onShowAll={() => onOpenLaunches({ year: '', status: 'в показе', period: 'upcoming', flag: 'not_launched' })} />
+            <AttentionItem tone="serious" count={attention.noReport.length} title="Без звіту (події за останні 30 днів)" items={attention.noReport}
+              onOpen={id => onOpenLaunches({ openId: id })} onShowAll={() => onOpenLaunches({ year: '', status: '', period: 'past', flag: 'not_reported' })} />
           </div>
-          <button className="btn small" onClick={onOpenLaunches}>Відкрити таблицю запусків <Icon name="arrowRight" size={16} /></button>
+          <button className="btn small" onClick={() => onOpenLaunches()}>Відкрити таблицю запусків <Icon name="arrowRight" size={16} /></button>
         </section>
       )}
 
@@ -234,7 +299,7 @@ export default function Dashboard({ rows: allRows, loading, onOpenLaunches }: { 
         <div className="card">
           <div className="card-head">
             <h3>По роках, $</h3>
-            <span className="muted small">разом {fmtUsd(Math.round(spentByYear.sum))}{type || city ? ' · з урахуванням фільтрів' : ''} · клік — обрати рік</span>
+            <span className="muted small">разом {fmtUsd(Math.round(spentByYear.sum))}{type || city ? ' · з урахуванням фільтрів' : ''}</span>
           </div>
           <ul className="year-spend">
             {spentByYear.items.map(i => (
@@ -285,7 +350,7 @@ export default function Dashboard({ rows: allRows, loading, onOpenLaunches }: { 
       <section className="card">
         <div className="card-head">
           <h3>Категорії бюджету по місяцях, $</h3>
-          <span className="muted small">за місяцем події · клік — фільтр місяця</span>
+          <span className="muted small">за місяцем події</span>
         </div>
         <StackedColumnChart
           data={budgetByMonth.data}
@@ -303,7 +368,7 @@ export default function Dashboard({ rows: allRows, loading, onOpenLaunches }: { 
         <div className="card-head">
           <h3>По містах, $</h3>
           <span className="muted small">
-            {spentByCity.cities > spentByCity.top.length ? `топ-${spentByCity.top.length} з ${spentByCity.cities} міст` : `${spentByCity.cities} міст`} · разом {fmtUsd(Math.round(spentByCity.total))} · клік — фільтр
+            {spentByCity.cities > spentByCity.top.length ? `топ-${spentByCity.top.length} з ${spentByCity.cities} міст` : `${spentByCity.cities} міст`} · разом {fmtUsd(Math.round(spentByCity.total))}
           </span>
         </div>
         {spentByCity.top.length ? (
@@ -320,14 +385,14 @@ export default function Dashboard({ rows: allRows, loading, onOpenLaunches }: { 
       <section className="card">
         <div className="card-head">
           <h3>За місяцем події</h3>
-          <span className="muted small">кількість запусків · клік — фільтр місяця</span>
+          <span className="muted small">кількість запусків</span>
         </div>
         <ColumnChart data={byMonth} ariaLabel="Кількість запусків за місяцем події" highlightKey={month || null} onSelect={k => setMonth(month === k ? '' : k)} />
       </section>
 
       <section className="grid-3">
         <div className="card">
-          <div className="card-head"><h3>Топ-10 міст</h3><span className="muted small">клік — фільтр</span></div>
+          <div className="card-head"><h3>Топ-10 міст</h3><span className="muted small">за кількістю запусків</span></div>
           <BarList data={topCities} activeKey={city} onSelect={k => setCity(city === k ? null : k)} />
         </div>
         <div className="card">
@@ -353,14 +418,16 @@ export default function Dashboard({ rows: allRows, loading, onOpenLaunches }: { 
               const d = daysUntil(r.event_date)
               return (
                 <li key={r.id}>
-                  <div className={'days ' + (d !== null && d <= 3 ? 'soon' : '')}>
-                    {d === 0 ? <b className="days-today">сьогодні</b> : <><b>{d}</b><span>{plural(d ?? 0, 'день', 'дні', 'днів')}</span></>}
-                  </div>
-                  <div className="up-main">
-                    <b>{r.event_name}</b>
-                    <span className="muted small">{r.city} · {fmtDate(r.event_date)} · {r.campaign_type}</span>
-                  </div>
-                  <div className="up-budget">{r.daily_budget ? fmtUsd(r.daily_budget) + '/д' : r.total_budget ? fmtUsd(r.total_budget) : '—'}</div>
+                  <button type="button" className="up-row" onClick={() => onOpenLaunches({ openId: r.id })} title="Відкрити картку запуску">
+                    <span className={'days ' + (d !== null && d <= 3 ? 'soon' : '')}>
+                      {d === 0 ? <b className="days-today">сьогодні</b> : <><b>{d}</b><span>{plural(d ?? 0, 'день', 'дні', 'днів')}</span></>}
+                    </span>
+                    <span className="up-main">
+                      <b>{r.event_name}</b>
+                      <span className="muted small">{r.city} · {fmtDate(r.event_date)} · {r.campaign_type}</span>
+                    </span>
+                    <span className="up-budget">{r.daily_budget ? fmtUsd(r.daily_budget) + '/д' : r.total_budget ? fmtUsd(r.total_budget) : '—'}</span>
+                  </button>
                 </li>
               )
             })}
@@ -381,7 +448,7 @@ function Kpi({ label, value, sub, accent }: { label: string; value: string; sub?
   )
 }
 
-function AttentionItem({ tone, count, title, items }: { tone: string; count: number; title: string; items: Launch[] }) {
+function AttentionItem({ tone, count, title, items, onOpen, onShowAll }: { tone: string; count: number; title: string; items: Launch[]; onOpen: (id: number) => void; onShowAll: () => void }) {
   if (!count)
     return (
       <div className="att att-zero">
@@ -401,10 +468,16 @@ function AttentionItem({ tone, count, title, items }: { tone: string; count: num
       </summary>
       <ul>
         {items.slice(0, 15).map(r => (
-          <li key={r.id}><span className="muted">{r.year} №{r.row_no}</span> {r.event_name} · {r.city} · {fmtDate(r.event_date)}</li>
+          <li key={r.id}>
+            <button type="button" className="att-link" onClick={() => onOpen(r.id)}>
+              <span className="muted">{r.year} №{r.row_no}</span> {r.event_name} · {r.city} · {fmtDate(r.event_date)}
+            </button>
+          </li>
         ))}
-        {items.length > 15 && <li className="muted">…і ще {items.length - 15}</li>}
       </ul>
+      <button type="button" className="btn small att-all" onClick={onShowAll}>
+        {items.length > 15 ? `Усі ${items.length} у таблиці` : 'Показати в таблиці'} <Icon name="arrowRight" size={16} />
+      </button>
     </details>
   )
 }
