@@ -36,6 +36,21 @@ export interface Launch {
 
 export type LaunchDraft = Partial<Omit<Launch, 'id' | 'created_at' | 'updated_at'>>
 
+export interface LaunchReport {
+  id: number
+  launch_id: number | null
+  file_name: string
+  storage_path: string
+  mime_type: string
+  size_bytes: number | null
+  period_start: string | null
+  period_end: string | null
+  ongoing: boolean
+  spent_usd: number | null
+  is_mobile: boolean
+  created_at: string
+}
+
 export interface Member {
   user_id: string
   email: string

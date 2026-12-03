@@ -441,3 +441,35 @@ legend { font-weight: 650; font-size: 13px; text-transform: uppercase; letter-sp
   .creds-actions .btn { flex: 1 1 auto; }
 }
 .chart-empty { height: 100%; display: grid; place-items: center; text-align: center; color: var(--text-3); font-size: 13px; padding: 0 24px; background: var(--surface-2); border-radius: 10px; }
+
+/* ---- Звіти (скриншоти) ---- */
+.c-rep { width: 1%; text-align: center; white-space: nowrap; }
+.rep { position: relative; display: inline-flex; }
+.rep-btn {
+  display: inline-flex; align-items: center; gap: 6px; height: 30px; min-width: 34px; padding: 0 8px;
+  border-radius: 8px; border: 1px solid var(--border-strong); background: var(--surface); color: var(--text);
+  font: inherit; font-size: 13px; font-weight: 550; cursor: pointer; justify-content: center;
+}
+.rep-btn:hover:not(:disabled) { border-color: var(--accent); color: var(--accent-text); background: var(--accent-soft); }
+.rep-btn.is-add { border-style: dashed; color: var(--text-3); background: transparent; }
+.rep-btn.is-add:hover:not(:disabled) { color: var(--text); border-color: var(--text-3); background: var(--surface-2); }
+.rep-btn.is-empty { border-color: transparent; background: transparent; color: var(--border-strong); cursor: default; }
+.rep-btn.is-busy, .rep-upload.is-busy { opacity: .55; cursor: progress; }
+.rep-count { font-size: 11px; line-height: 16px; min-width: 16px; padding: 0 4px; border-radius: 99px; background: var(--accent); color: #fff; }
+.rep-menu {
+  position: fixed; z-index: 60; min-width: 250px; max-height: 360px; overflow-y: auto; padding: 6px;
+  display: flex; flex-direction: column; gap: 2px; box-shadow: 0 10px 30px rgba(0, 0, 0, .14); text-align: left;
+}
+.rep-item { display: flex; align-items: center; gap: 4px; }
+.rep-dl, .rep-all {
+  flex: 1; display: flex; align-items: center; gap: 8px; padding: 8px 10px; border: 0; border-radius: 8px;
+  background: transparent; color: var(--text); font: inherit; font-size: 13px; cursor: pointer; text-align: left; white-space: nowrap;
+}
+.rep-dl:hover, .rep-all:hover { background: var(--surface-2); }
+.rep-all { justify-content: center; color: var(--accent-text); font-weight: 600; border-top: 1px solid var(--border); border-radius: 0 0 8px 8px; margin-top: 4px; }
+.lcard-rep { display: flex; justify-content: flex-end; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border); }
+.lcard-rep .rep-btn { height: 34px; padding: 0 12px; }
+.rep-list { display: flex; flex-direction: column; gap: 6px; }
+.rep-row { display: flex; align-items: center; gap: 8px; padding: 6px 6px 6px 10px; border: 1px solid var(--border); border-radius: 10px; color: var(--text-2); }
+.rep-row-label { flex: 1; min-width: 0; color: var(--text); font-size: 13.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rep-upload { align-self: flex-start; cursor: pointer; gap: 6px; }
