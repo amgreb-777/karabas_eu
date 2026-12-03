@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import type { Launch } from '../types'
-import { BarList, ColumnChart, Meter, type Datum } from '../components/Charts'
+import { BarList, ColumnChart, Meter, StackedColumnChart, type Datum, type StackDatum } from '../components/Charts'
 import { daysUntil, fmtDate, fmtNum, fmtUsd, monthKey, monthLabel, todayISO } from '../lib/format'
 import { Icon } from '../components/Icon'
 import { BUDGET_CATEGORIES, budgetCategory } from '../lib/budget'
@@ -79,6 +79,25 @@ export default function Dashboard({ rows: allRows, loading, onOpenLaunches }: { 
     const items = [...m.entries()].sort((a, b) => a[0] - b[0]).map(([y, v]) => ({ year: y, ...v }))
     return { items, sum: items.reduce((s, i) => s + i.spent, 0), max: Math.max(1, ...items.map(i => i.spent)) }
   }, [allRows, type, city])
+
+  // Витрати за категоріями бюджету по місяцях події (стовпчики з накопиченням)
+  const budgetByMonth = useMemo(() => {
+    const m = new Map<string, Record<string, number>>()
+    for (const r of base) {
+      const k = monthKey(r.event_date)
+      if (!k || r.spent_usd == null) continue
+      const v = m.get(k) ?? {}
+      const c = budgetCategory(r.campaign_type)
+      v[c] = (v[c] ?? 0) + r.spent_usd
+      m.set(k, v)
+    }
+    const data: StackDatum[] = months.map(k => {
+      const v = m.get(k) ?? {}
+      return { key: k, label: monthLabel(k), hint: monthLabel(k, true), values: Object.fromEntries(Object.entries(v).map(([c, n]) => [c, Math.round(n)])) }
+    })
+    const series = BUDGET_CATEGORIES.filter(c => c.key !== 'other' || data.some(d => d.values.other))
+    return { data, series }
+  }, [base, months])
 
   const topCities: Datum[] = useMemo(() => {
     const m = group(rows.filter(r => (!type || r.campaign_type === type) && (!month || monthKey(r.event_date) === month)), r => r.city)
@@ -280,6 +299,23 @@ export default function Dashboard({ rows: allRows, loading, onOpenLaunches }: { 
         ) : (
           <p className="muted">Немає даних про витрати Meta за цей період</p>
         )}
+      </section>
+
+      <section className="card">
+        <div className="card-head">
+          <h3>Витрати Meta за категоріями бюджету по місяцях, $</h3>
+          <span className="muted small">за місяцем події · клік — фільтр місяця</span>
+        </div>
+        <StackedColumnChart
+          data={budgetByMonth.data}
+          series={budgetByMonth.series}
+          height={280}
+          emptyText="Немає даних про витрати Meta за цей період"
+          ariaLabel="Витрати Meta в доларах за місяцем події з розбивкою за категоріями бюджету"
+          format={n => '$' + fmtNum(n)}
+          highlightKey={month || null}
+          onSelect={k => setMonth(month === k ? '' : k)}
+        />
       </section>
 
       <section className="card">

@@ -1,12 +1,13 @@
 // Категорії бюджету для дашборду: до якої статті витрат належить тип РК.
 export type BudgetCategory = 'org' | 'teatr' | 'karabas' | 'image' | 'other'
 
-export const BUDGET_CATEGORIES: { key: BudgetCategory; label: string }[] = [
-  { key: 'org', label: 'Бюджет організатора' },
-  { key: 'teatr', label: 'Бюджет ТЕАТР.ОРГ' },
-  { key: 'karabas', label: 'Бюджет Карабас' },
-  { key: 'image', label: 'Іміджева реклама' },
-  { key: 'other', label: 'Інше (не розподілено)' },
+// Колір закріплений за категорією (не за місцем у рейтингу) — див. --cat-* у styles.css
+export const BUDGET_CATEGORIES: { key: BudgetCategory; label: string; color: string }[] = [
+  { key: 'org', label: 'Бюджет організатора', color: 'var(--cat-org)' },
+  { key: 'teatr', label: 'Бюджет ТЕАТР.ОРГ', color: 'var(--cat-teatr)' },
+  { key: 'karabas', label: 'Бюджет Карабас', color: 'var(--cat-karabas)' },
+  { key: 'image', label: 'Іміджева реклама', color: 'var(--cat-image)' },
+  { key: 'other', label: 'Інше (не розподілено)', color: 'var(--cat-other)' },
 ]
 
 export function budgetCategory(type: string | null | undefined): BudgetCategory {
