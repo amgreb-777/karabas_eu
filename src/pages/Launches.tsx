@@ -54,6 +54,7 @@ export default function Launches({ rows, loading, canEdit, update, create, remov
   const [city, setCity] = useState<string>('')
   const [src, setSrc] = useState<'' | 'main' | 'teatr'>(intent?.openId || intent?.flag !== undefined ? '' : prefs.src ?? '')
   const [month, setMonth] = useState<string>('')
+  const [startMonth, setStartMonth] = useState<string>('')
   const [period, setPeriod] = useState<Period>(intent?.period ?? (intent?.openId ? 'all' : prefs.period ?? 'all'))
   const [flag, setFlag] = useState<'' | 'not_launched' | 'not_reported'>(intent?.flag ?? '')
   const [sort, setSort] = useState<{ key: SortKey; dir: 1 | -1 }>(prefs.sort ?? { key: 'row_no', dir: -1 })
@@ -81,7 +82,7 @@ export default function Launches({ rows, loading, canEdit, update, create, remov
     } catch { /* ignore */ }
   }, [status, type, period, sort, pageSize, yearSel, src])
 
-  useEffect(() => setPage(0), [q, status, type, city, month, period, flag, sort, pageSize, year, src])
+  useEffect(() => setPage(0), [q, status, type, city, month, startMonth, period, flag, sort, pageSize, year, src])
 
   useEffect(() => {
     if (!toast) return
@@ -92,7 +93,15 @@ export default function Launches({ rows, loading, canEdit, update, create, remov
   const types = useMemo(() => uniq(rows.map(r => r.campaign_type)), [rows])
   const cities = useMemo(() => uniq(rows.map(r => r.city)), [rows])
   const events = useMemo(() => uniq(rows.map(r => r.event_name)), [rows])
-  const months = useMemo(() => uniq(rows.map(r => monthKey(r.event_date))), [rows])
+  // Місяці — лише з вибраного року таблиці
+  const yearRows = useMemo(() => (year ? rows.filter(r => String(r.year) === year) : rows), [rows, year])
+  const months = useMemo(() => uniq(yearRows.map(r => monthKey(r.event_date))), [yearRows])
+  const startMonths = useMemo(() => uniq(yearRows.map(r => monthKey(r.start_date))), [yearRows])
+  useEffect(() => {
+    if (loading) return
+    if (month && !months.includes(month)) setMonth('')
+    if (startMonth && !startMonths.includes(startMonth)) setStartMonth('')
+  }, [loading, months, startMonths, month, startMonth])
   const today = todayISO()
 
   const filtered = useMemo(() => {
@@ -104,6 +113,7 @@ export default function Launches({ rows, loading, canEdit, update, create, remov
       if (type && r.campaign_type !== type) return false
       if (city && r.city !== city) return false
       if (month && monthKey(r.event_date) !== month) return false
+      if (startMonth && monthKey(r.start_date) !== startMonth) return false
       if (period === 'upcoming' && !(r.event_date && r.event_date >= today)) return false
       if (period === 'past' && !(r.event_date && r.event_date < today)) return false
       if (flag === 'not_launched' && r.is_launched) return false
@@ -124,7 +134,7 @@ export default function Launches({ rows, loading, canEdit, update, create, remov
       return (av < bv ? -1 : 1) * dir
     })
     return out
-  }, [rows, q, status, type, city, month, period, flag, sort, today, year, src])
+  }, [rows, q, status, type, city, month, startMonth, period, flag, sort, today, year, src])
 
   const pages = Math.max(1, Math.ceil(filtered.length / pageSize))
   const visible = filtered.slice(page * pageSize, page * pageSize + pageSize)
@@ -213,9 +223,9 @@ export default function Launches({ rows, loading, canEdit, update, create, remov
     )
   }
 
-  const activeFilters = [status, type, city, month, flag, src].filter(Boolean).length + (period !== 'all' ? 1 : 0)
+  const activeFilters = [status, type, city, month, startMonth, flag, src].filter(Boolean).length + (period !== 'all' ? 1 : 0)
   const resetFilters = () => {
-    setStatus(''); setType(''); setCity(''); setMonth(''); setPeriod('all'); setFlag(''); setSrc(''); setQ('')
+    setStatus(''); setType(''); setCity(''); setMonth(''); setStartMonth(''); setPeriod('all'); setFlag(''); setSrc(''); setQ('')
   }
 
   const Th = ({ k, children, className }: { k: SortKey; children: React.ReactNode; className?: string }) => (
@@ -299,14 +309,18 @@ export default function Launches({ rows, loading, canEdit, update, create, remov
           {cities.map(t => <option key={t}>{t}</option>)}
         </select>
         <select value={month} onChange={e => setMonth(e.target.value)} aria-label="Місяць події">
-          <option value="">Усі місяці</option>
-          {months.map(m => <option key={m} value={m}>{monthLabel(m, true)}</option>)}
+          <option value="">Усі місяці події</option>
+          {months.map(m => <option key={m} value={m}>Подія: {monthLabel(m, true).toLowerCase()}</option>)}
         </select>
-        <select value={flag} onChange={e => setFlag(e.target.value as typeof flag)} aria-label="Відмітки">
-          <option value="">Будь-які відмітки</option>
-          <option value="not_launched">Не запущено</option>
-          <option value="not_reported">Запущено, без звіту</option>
+        <select value={startMonth} onChange={e => setStartMonth(e.target.value)} aria-label="Місяць запуску">
+          <option value="">Усі місяці запуску</option>
+          {startMonths.map(m => <option key={m} value={m}>Запуск: {monthLabel(m, true).toLowerCase()}</option>)}
         </select>
+        {flag && (
+          <button className="chip" onClick={() => setFlag('')} aria-label="Скинути відмітку">
+            {flag === 'not_launched' ? 'Не запущено' : 'Запущено, без звіту'}<Icon name="close" size={14} />
+          </button>
+        )}
         {(activeFilters > 0 || q) && <button className="btn ghost small" onClick={resetFilters}>Скинути все</button>}
       </div>
 
