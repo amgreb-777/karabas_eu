@@ -21,6 +21,26 @@ function useWidth<T extends HTMLElement>() {
   return [ref, w] as const
 }
 
+/** Стовпчик доступний з клавіатури: Tab — фокус і підказка, Enter/Space — вибір. */
+function barA11y(i: number, label: string, selected: boolean, setHover: (i: number | null) => void, select?: () => void) {
+  if (!select) return { 'aria-hidden': true as const }
+  return {
+    className: 'focus-ring',
+    tabIndex: 0,
+    role: 'button',
+    'aria-label': label,
+    'aria-pressed': selected,
+    onFocus: () => setHover(i),
+    onBlur: () => setHover(null),
+    onKeyDown: (e: React.KeyboardEvent) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault()
+        select()
+      }
+    },
+  }
+}
+
 /** Верх шкали з «круглим» кроком між 4 поділками (1/2/5 × 10ⁿ), щоб підписи не округлювались. */
 function niceMax(v: number) {
   if (v <= 0) return 1
@@ -68,7 +88,7 @@ export function ColumnChart({
   return (
     <div className="chart" ref={ref} style={{ height }}>
       {width > 0 && data.every(d => !d.value) && <div className="chart-empty">{emptyText}</div>}
-      {width > 0 && data.some(d => d.value) && <svg width={width} height={height} role="img" aria-label={ariaLabel}>
+      {width > 0 && data.some(d => d.value) && <svg width={width} height={height} role="group" aria-label={ariaLabel}>
         {ticks.map(t => (
           <g key={t}>
             <line x1={pad.left} x2={width - pad.right} y1={y(t)} y2={y(t)} className={t === 0 ? 'axis' : 'grid'} />
@@ -103,6 +123,7 @@ export function ColumnChart({
                 onMouseEnter={() => setHover(i)}
                 onMouseLeave={() => setHover(null)}
                 onClick={() => onSelect?.(d.key)}
+                {...barA11y(i, `${d.hint ?? d.label}: ${format(d.value)}`, highlightKey === d.key, setHover, onSelect && (() => onSelect(d.key)))}
               />
             </g>
           )
@@ -187,7 +208,7 @@ export function StackedColumnChart({
       <div className="chart" ref={ref} style={{ height }}>
         {width > 0 && totals.every(t => !t) && <div className="chart-empty">{emptyText}</div>}
         {width > 0 && totals.some(t => t) && (
-          <svg width={width} height={height} role="img" aria-label={ariaLabel}>
+          <svg width={width} height={height} role="group" aria-label={ariaLabel}>
             {ticks.map(t => (
               <g key={t}>
                 <line x1={pad.left} x2={width - pad.right} y1={y(t)} y2={y(t)} className={t === 0 ? 'axis' : 'grid'} />
@@ -232,6 +253,7 @@ export function StackedColumnChart({
                     onMouseEnter={() => setHover(i)}
                     onMouseLeave={() => setHover(null)}
                     onClick={() => onSelect?.(d.key)}
+                    {...barA11y(i, `${d.hint ?? d.label}: ${format(totalOf(i))}`, highlightKey === d.key, setHover, onSelect && (() => onSelect(d.key)))}
                   />
                 </g>
               )

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import type { Launch, LaunchDraft, LaunchReport } from '../types'
-import { adsManagerUrl, campaignName, daysUntil, fmtDate, todayISO } from '../lib/format'
+import { adsManagerUrl, campaignName, daysUntil, fmtDate, launchNo, TEATR_SOURCE, todayISO } from '../lib/format'
 import { Icon } from './Icon'
 import { REPORT_ACCEPT } from './ReportButton'
 import { downloadReport, openReport, uniqueLabel } from '../lib/useReports'
@@ -137,7 +137,7 @@ export default function LaunchEditor({ launch, seed, canEdit, suggestions, onClo
       <form className="drawer" onSubmit={save} aria-label="Запуск">
         <header className="drawer-head">
           <div>
-            <span className="muted small">{launch ? `Запуск №${launch.row_no}` : 'Новий запуск'}{launch && ` · оновлено ${fmtDate(launch.updated_at.slice(0, 10))}`}</span>
+            <span className="muted small">{launch ? `Запуск №${launchNo(launch)}${launch.source === TEATR_SOURCE ? ' · teatr.org' : ''}` : 'Новий запуск'}{launch && ` · оновлено ${fmtDate(launch.updated_at.slice(0, 10))}`}</span>
             <h2>{f.event_name || 'Без назви'}</h2>
           </div>
           <button type="button" className="btn ghost icon-only" onClick={onClose} aria-label="Закрити"><Icon name="close" /></button>

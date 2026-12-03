@@ -6,7 +6,7 @@ import { useLaunches } from './lib/useLaunches'
 import { useReports } from './lib/useReports'
 import Login from './pages/Login'
 import Dashboard from './pages/Dashboard'
-import Launches from './pages/Launches'
+import Launches, { type LaunchesIntent } from './pages/Launches'
 import Team from './pages/Team'
 import SetPassword from './pages/SetPassword'
 import { Icon } from './components/Icon'
@@ -29,6 +29,7 @@ export default function App() {
   const [role, setRole] = useState<Role | null | undefined>(undefined)
   const [tab, setTab] = useState<Tab>(readTab)
   const [changingPw, setChangingPw] = useState(false)
+  const [intent, setIntent] = useState<LaunchesIntent | null>(null)
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data }) => {
@@ -61,7 +62,8 @@ export default function App() {
   if (session.user.user_metadata?.must_change_password) return <SetPassword forced onDone={() => supabase.auth.refreshSession()} />
   if (role === undefined) return <div className="splash"><div className="spinner" /></div>
 
-  const go = (t: Tab) => {
+  const go = (t: Tab, i: LaunchesIntent | null = null) => {
+    setIntent(i)
     window.location.hash = t
     setTab(t)
     window.scrollTo({ top: 0 })
@@ -107,9 +109,9 @@ export default function App() {
         ) : data.error ? (
           <div className="empty-state card"><h2>Помилка завантаження</h2><p>{data.error}</p><button className="btn" onClick={data.reload}>Спробувати ще</button></div>
         ) : tab === 'dashboard' ? (
-          <Dashboard rows={data.rows} loading={data.loading} onOpenLaunches={() => go('launches')} />
+          <Dashboard rows={data.rows} loading={data.loading} onOpenLaunches={i => go('launches', i ?? null)} />
         ) : tab === 'launches' ? (
-          <Launches {...data} reports={reports} canEdit={role === 'owner' || role === 'editor'} />
+          <Launches {...data} reports={reports} intent={intent} canEdit={role === 'owner' || role === 'editor'} />
         ) : (
           <Team role={role} myId={session.user.id} onChangePassword={() => setChangingPw(true)} />
         )}
