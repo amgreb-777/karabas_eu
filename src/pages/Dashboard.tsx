@@ -65,6 +65,20 @@ export default function Dashboard({ rows: allRows, loading, onOpenLaunches }: { 
     return months.map(k => ({ key: k, label: monthLabel(k), hint: monthLabel(k, true), value: Math.round(m.get(k) ?? 0) }))
   }, [base, months])
 
+  // Витрати по роках таблиці — з урахуванням фільтрів типу РК і міста, але по всіх роках
+  const spentByYear = useMemo(() => {
+    const list = allRows.filter(r => (!type || r.campaign_type === type) && (!city || r.city === city))
+    const m = new Map<number, { spent: number; withSpent: number; total: number }>()
+    for (const r of list) {
+      const e = m.get(r.year) ?? { spent: 0, withSpent: 0, total: 0 }
+      e.total++
+      if (r.spent_usd != null) { e.spent += r.spent_usd; e.withSpent++ }
+      m.set(r.year, e)
+    }
+    const items = [...m.entries()].sort((a, b) => a[0] - b[0]).map(([y, v]) => ({ year: y, ...v }))
+    return { items, sum: items.reduce((s, i) => s + i.spent, 0), max: Math.max(1, ...items.map(i => i.spent)) }
+  }, [allRows, type, city])
+
   const topCities: Datum[] = useMemo(() => {
     const m = group(rows.filter(r => (!type || r.campaign_type === type) && (!month || monthKey(r.event_date) === month)), r => r.city)
     return [...m.entries()].sort((a, b) => b[1] - a[1]).slice(0, 10).map(([k, v]) => ({ key: k, label: k, value: v }))
@@ -146,6 +160,33 @@ export default function Dashboard({ rows: allRows, loading, onOpenLaunches }: { 
         </div>
       </section>
 
+      <section className="card">
+        <div className="card-head">
+          <h3>Витрати Meta по роках, $</h3>
+          <span className="muted small">разом {fmtUsd(Math.round(spentByYear.sum))}{type || city ? ' · з урахуванням фільтрів' : ''} · клік — обрати рік</span>
+        </div>
+        <ul className="year-spend">
+          {spentByYear.items.map(i => (
+            <li key={i.year}>
+              <button
+                type="button"
+                className={'ys-row' + (year === String(i.year) ? ' active' : '') + (year && year !== String(i.year) ? ' dim' : '')}
+                onClick={() => { setYearSel(String(i.year)); setMonth('') }}
+                title={`Таблиця ${i.year}: ${fmtUsd(Math.round(i.spent))}, дані по ${i.withSpent} з ${i.total} запусків`}
+              >
+                <span className="ys-year">{i.year}</span>
+                <span className="ys-track"><span className="ys-fill" style={{ width: `${(i.spent / spentByYear.max) * 100}%` }} /></span>
+                <span className="ys-value">{fmtUsd(Math.round(i.spent))}</span>
+                <span className="ys-cov muted small">{fmtNum(i.withSpent)} з {fmtNum(i.total)} запусків</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+        {spentByYear.items.some(i => i.year <= 2023) && (
+          <p className="muted small ys-note">Meta зберігає статистику лише з 14.10.2023, тому за 2023 рік витрати неповні.</p>
+        )}
+      </section>
+
       {(attention.overdue.length > 0 || attention.notLaunched.length > 0 || attention.noReport.length > 0) && (
         <section className="card attention">
           <h3><Icon name="alert" /> Потребують уваги</h3>
@@ -171,7 +212,7 @@ export default function Dashboard({ rows: allRows, loading, onOpenLaunches }: { 
             <h3>Витрати Meta за місяцем події, $</h3>
             <span className="muted small">з колонки «Витрачено, $»</span>
           </div>
-          <ColumnChart data={spentByMonth} emptyText="Немає даних про витрати Meta за цей період (у таблиці 2025 року цієї колонки немає)" ariaLabel="Витрати в доларах за місяцем події" format={n => '$' + fmtNum(n, n % 1 ? 1 : 0)} highlightKey={month || null} onSelect={k => setMonth(month === k ? '' : k)} />
+          <ColumnChart data={spentByMonth} emptyText="Немає даних про витрати Meta за цей період" ariaLabel="Витрати в доларах за місяцем події" format={n => '$' + fmtNum(n, n % 1 ? 1 : 0)} highlightKey={month || null} onSelect={k => setMonth(month === k ? '' : k)} />
         </div>
       </section>
 
