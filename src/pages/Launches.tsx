@@ -29,6 +29,9 @@ function loadPrefs() {
 export default function Launches({ rows, loading, canEdit, update, create, remove }: Props) {
   const prefs = useMemo(loadPrefs, [])
   const [q, setQ] = useState('')
+  const years = useMemo(() => [...new Set(rows.map(r => r.year))].sort((a, b) => b - a), [rows])
+  const [yearSel, setYearSel] = useState<string>(prefs.year ?? 'auto')
+  const year = yearSel === 'auto' ? String(years[0] ?? '') : yearSel
   const [status, setStatus] = useState<string>(prefs.status ?? '')
   const [type, setType] = useState<string>(prefs.type ?? '')
   const [city, setCity] = useState<string>('')
@@ -45,11 +48,11 @@ export default function Launches({ rows, loading, canEdit, update, create, remov
 
   useEffect(() => {
     try {
-      localStorage.setItem('launches-prefs', JSON.stringify({ status, type, period, sort, pageSize }))
+      localStorage.setItem('launches-prefs', JSON.stringify({ status, type, period, sort, pageSize, year: yearSel }))
     } catch { /* ignore */ }
-  }, [status, type, period, sort, pageSize])
+  }, [status, type, period, sort, pageSize, yearSel])
 
-  useEffect(() => setPage(0), [q, status, type, city, month, period, flag, sort, pageSize])
+  useEffect(() => setPage(0), [q, status, type, city, month, period, flag, sort, pageSize, year])
 
   useEffect(() => {
     if (!toast) return
@@ -66,6 +69,7 @@ export default function Launches({ rows, loading, canEdit, update, create, remov
   const filtered = useMemo(() => {
     const needle = q.trim().toLowerCase()
     const out = rows.filter(r => {
+      if (year && String(r.year) !== year) return false
       if (status && r.status !== status) return false
       if (type && r.campaign_type !== type) return false
       if (city && r.city !== city) return false
@@ -90,7 +94,7 @@ export default function Launches({ rows, loading, canEdit, update, create, remov
       return (av < bv ? -1 : 1) * dir
     })
     return out
-  }, [rows, q, status, type, city, month, period, flag, sort, today])
+  }, [rows, q, status, type, city, month, period, flag, sort, today, year])
 
   const pages = Math.max(1, Math.ceil(filtered.length / pageSize))
   const visible = filtered.slice(page * pageSize, page * pageSize + pageSize)
@@ -139,7 +143,7 @@ export default function Launches({ rows, loading, canEdit, update, create, remov
           <p className="muted">{loading ? 'Завантаження…' : `${fmtNum(filtered.length)} з ${fmtNum(rows.length)} записів`}</p>
         </div>
         <div className="head-actions">
-          <button className="btn" onClick={() => download(`zapusky-karabas-${today}.csv`, toCsv(filtered))} title="Експорт відфільтрованих рядків у CSV">
+          <button className="btn" onClick={() => download(`zapusky-karabas-${year || 'vsi'}-${today}.csv`, toCsv(filtered))} title="Експорт відфільтрованих рядків у CSV">
             <Icon name="download" /><span className="hide-sm">CSV</span>
           </button>
           {canEdit && (
@@ -155,6 +159,10 @@ export default function Launches({ rows, loading, canEdit, update, create, remov
           <Icon name="search" size={16} />
           <input type="search" placeholder="Пошук: подія, місто, ID, №…" value={q} onChange={e => setQ(e.target.value)} />
         </label>
+        <select className="year-select" value={yearSel === 'auto' ? year : yearSel} onChange={e => setYearSel(e.target.value)} aria-label="Рік таблиці">
+          {years.map(y => <option key={y} value={String(y)}>Таблиця {y}</option>)}
+          <option value="">Усі роки</option>
+        </select>
         <div className="seg" role="group" aria-label="Період">
           {(['all', 'upcoming', 'past'] as Period[]).map(p => (
             <button key={p} className={period === p ? 'on' : ''} onClick={() => setPeriod(p)}>
@@ -224,7 +232,7 @@ export default function Launches({ rows, loading, canEdit, update, create, remov
               const d = daysUntil(r.event_date)
               return (
                 <tr key={r.id} onClick={() => setEditing(r)} className={r.status === 'в показе' ? 'is-active' : ''}>
-                  <td className="c-no muted">{r.row_no}</td>
+                  <td className="c-no muted">{r.row_no}{!year && <small className="yr">{r.year}</small>}</td>
                   <td><span className="type-tag" title={r.campaign_type ?? ''}>{r.campaign_type ?? '—'}</span></td>
                   <td className="nowrap">{fmtDate(r.start_date, true)}</td>
                   <td className="nowrap">
@@ -267,7 +275,7 @@ export default function Launches({ rows, loading, canEdit, update, create, remov
           return (
             <li key={r.id} className={'lcard card' + (r.status === 'в показе' ? ' is-active' : '')} onClick={() => setEditing(r)}>
               <div className="lcard-top">
-                <span className="muted small">№{r.row_no} · {r.campaign_type}</span>
+                <span className="muted small">{!year && `${r.year} · `}№{r.row_no} · {r.campaign_type}</span>
                 <span onClick={e => e.stopPropagation()}>
                   <StatusPill status={r.status} disabled={!canEdit} onClick={() => quick(r, { status: r.status === 'в показе' ? 'стоп' : 'в показе' })} />
                 </span>
@@ -330,7 +338,7 @@ export default function Launches({ rows, loading, canEdit, update, create, remov
             setEditing(null)
           }}
           onDuplicate={editing === 'new' ? undefined : () => {
-            const { id: _i, row_no: _r, created_at: _c, updated_at: _u, adset_id: _a, spent_usd: _s, first_impression_date: _f, last_impression_date: _l, meta_status: _m, meta_comment: _mc, meta_ad_link: _ml, ...rest } = editing
+            const { id: _i, row_no: _r, year: _y, created_at: _c, updated_at: _u, adset_id: _a, spent_usd: _s, first_impression_date: _f, last_impression_date: _l, meta_status: _m, meta_comment: _mc, meta_ad_link: _ml, ...rest } = editing
             setNewSeed({ ...rest, is_launched: false, is_reported: false, status: 'в показе', task_date: todayISO(), source: 'app' })
             setEditing('new')
           }}

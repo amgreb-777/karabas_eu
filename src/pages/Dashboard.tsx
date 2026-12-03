@@ -14,7 +14,11 @@ function group(rows: Launch[], key: (l: Launch) => string | null, val: (l: Launc
   return m
 }
 
-export default function Dashboard({ rows, loading, onOpenLaunches }: { rows: Launch[]; loading: boolean; onOpenLaunches: () => void }) {
+export default function Dashboard({ rows: allRows, loading, onOpenLaunches }: { rows: Launch[]; loading: boolean; onOpenLaunches: () => void }) {
+  const years = useMemo(() => [...new Set(allRows.map(r => r.year))].sort((a, b) => b - a), [allRows])
+  const [yearSel, setYearSel] = useState<string>('auto')
+  const year = yearSel === 'auto' ? String(years[0] ?? '') : yearSel
+  const rows = useMemo(() => (year ? allRows.filter(r => String(r.year) === year) : allRows), [allRows, year])
   const [month, setMonth] = useState<string>('')
   const [type, setType] = useState<string>('')
   const [city, setCity] = useState<string | null>(null)
@@ -77,22 +81,22 @@ export default function Dashboard({ rows, loading, onOpenLaunches }: { rows: Lau
   }, [scoped])
 
   const attention = useMemo(() => {
-    const overdue = rows.filter(r => r.status === 'в показе' && r.event_date && r.event_date < today)
-    const notLaunched = rows.filter(r => !r.is_launched && r.status === 'в показе' && r.event_date && r.event_date >= today)
-    const noReport = rows.filter(r => r.is_launched && !r.is_reported && r.event_date && r.event_date < today && r.event_date >= shiftDays(today, -30))
+    const overdue = allRows.filter(r => r.status === 'в показе' && r.event_date && r.event_date < today)
+    const notLaunched = allRows.filter(r => !r.is_launched && r.status === 'в показе' && r.event_date && r.event_date >= today)
+    const noReport = allRows.filter(r => r.is_launched && !r.is_reported && r.event_date && r.event_date < today && r.event_date >= shiftDays(today, -30))
     return { overdue, notLaunched, noReport }
-  }, [rows, today])
+  }, [allRows, today])
 
   const upcoming = useMemo(
     () =>
-      rows
+      allRows
         .filter(r => r.status === 'в показе' && r.event_date && r.event_date >= today)
         .sort((a, b) => (a.event_date! < b.event_date! ? -1 : 1))
         .slice(0, 12),
-    [rows, today],
+    [allRows, today],
   )
 
-  if (loading && !rows.length) return <div className="splash inline"><div className="spinner" /></div>
+  if (loading && !allRows.length) return <div className="splash inline"><div className="spinner" /></div>
 
   const filtersOn = month || type || city
   return (
@@ -100,11 +104,17 @@ export default function Dashboard({ rows, loading, onOpenLaunches }: { rows: Lau
       <div className="page-head">
         <div>
           <h1>Дашборд запусків</h1>
-          <p className="muted">Огляд рекламних кампаній Карабас за 2026 рік · оновлюється наживо</p>
+          <p className="muted">Огляд рекламних кампаній Карабас {year ? `· таблиця ${year} року` : '· усі роки'} · оновлюється наживо</p>
         </div>
       </div>
 
       <div className="filter-bar">
+        <div className="seg" role="group" aria-label="Рік">
+          {years.map(y => (
+            <button key={y} className={year === String(y) ? 'on' : ''} onClick={() => { setYearSel(String(y)); setMonth('') }}>{y}</button>
+          ))}
+          <button className={year === '' ? 'on' : ''} onClick={() => { setYearSel(''); setMonth('') }}>Усі</button>
+        </div>
         <label className="select-wrap">
           <Icon name="calendar" size={16} />
           <select value={month} onChange={e => setMonth(e.target.value)} aria-label="Місяць події">
@@ -161,7 +171,7 @@ export default function Dashboard({ rows, loading, onOpenLaunches }: { rows: Lau
             <h3>Витрати Meta за місяцем події, $</h3>
             <span className="muted small">з колонки «Витрачено, $»</span>
           </div>
-          <ColumnChart data={spentByMonth} ariaLabel="Витрати в доларах за місяцем події" format={n => '$' + fmtNum(n, n % 1 ? 1 : 0)} highlightKey={month || null} onSelect={k => setMonth(month === k ? '' : k)} />
+          <ColumnChart data={spentByMonth} emptyText="Немає даних про витрати Meta за цей період (у таблиці 2025 року цієї колонки немає)" ariaLabel="Витрати в доларах за місяцем події" format={n => '$' + fmtNum(n, n % 1 ? 1 : 0)} highlightKey={month || null} onSelect={k => setMonth(month === k ? '' : k)} />
         </div>
       </section>
 
@@ -231,7 +241,7 @@ function AttentionItem({ tone, count, title, items }: { tone: string; count: num
       </summary>
       <ul>
         {items.slice(0, 15).map(r => (
-          <li key={r.id}><span className="muted">№{r.row_no}</span> {r.event_name} · {r.city} · {fmtDate(r.event_date)}</li>
+          <li key={r.id}><span className="muted">{r.year} №{r.row_no}</span> {r.event_name} · {r.city} · {fmtDate(r.event_date)}</li>
         ))}
         {items.length > 15 && <li className="muted">…і ще {items.length - 15}</li>}
       </ul>

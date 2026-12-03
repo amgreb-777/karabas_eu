@@ -29,6 +29,7 @@ export interface Launch {
   spent_usd: number | null
   meta_comment: string | null
   source: string
+  year: number
   created_at: string
   updated_at: string
 }
@@ -39,12 +40,6 @@ export interface Member {
   user_id: string
   email: string
   full_name: string | null
-  role: Role
-  created_at: string
-}
-
-export interface Invite {
-  email: string
   role: Role
   created_at: string
 }

@@ -36,6 +36,7 @@ export function ColumnChart({
   highlightKey,
   onSelect,
   ariaLabel,
+  emptyText = 'Немає даних за цей період',
 }: {
   data: Datum[]
   height?: number
@@ -43,6 +44,7 @@ export function ColumnChart({
   highlightKey?: string | null
   onSelect?: (key: string) => void
   ariaLabel: string
+  emptyText?: string
 }) {
   const [ref, width] = useWidth<HTMLDivElement>()
   const [hover, setHover] = useState<number | null>(null)
@@ -62,7 +64,8 @@ export function ColumnChart({
 
   return (
     <div className="chart" ref={ref} style={{ height }}>
-      {width > 0 && <svg width={width} height={height} role="img" aria-label={ariaLabel}>
+      {width > 0 && data.every(d => !d.value) && <div className="chart-empty">{emptyText}</div>}
+      {width > 0 && data.some(d => d.value) && <svg width={width} height={height} role="img" aria-label={ariaLabel}>
         {ticks.map(t => (
           <g key={t}>
             <line x1={pad.left} x2={width - pad.right} y1={y(t)} y2={y(t)} className={t === 0 ? 'axis' : 'grid'} />

@@ -418,3 +418,26 @@ legend { font-weight: 650; font-size: 13px; text-transform: uppercase; letter-sp
   .member-list select { width: 120px; }
   .upcoming li { gap: 10px; }
 }
+
+/* ---------- additions ---------- */
+.yr { display: block; font-size: 10.5px; color: var(--text-3); }
+.year-select { width: auto; min-width: 150px; }
+.member-actions { display: flex; align-items: center; gap: 4px; }
+.modal-backdrop { position: fixed; inset: 0; z-index: 70; background: rgba(10, 10, 10, .45); display: grid; place-items: center; padding: 16px; animation: fade .15s; }
+.creds { max-width: 480px; }
+.creds-list { display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; margin: 0; align-items: center; }
+.creds-list dt { color: var(--text-2); font-size: 13px; }
+.creds-list dd { margin: 0; }
+.creds-list code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 14px; word-break: break-all; }
+.creds-list .pw { font-size: 17px; font-weight: 700; letter-spacing: .04em; background: var(--accent-soft); color: var(--accent-text); padding: 2px 8px; border-radius: 6px; }
+.invite-text { margin: 0; white-space: pre-wrap; background: var(--surface-2); border-radius: 10px; padding: 12px; font-family: inherit; font-size: 13px; max-height: 200px; overflow: auto; }
+.creds-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.invite-row { grid-template-columns: 1.2fr 1fr 140px auto; }
+@media (max-width: 760px) {
+  .invite-row { grid-template-columns: 1fr; }
+  .year-select { flex: 1 1 100%; }
+  .filter-bar .seg { flex: 1 1 100%; }
+  .member-actions select { width: 112px; }
+  .creds-actions .btn { flex: 1 1 auto; }
+}
+.chart-empty { height: 100%; display: grid; place-items: center; text-align: center; color: var(--text-3); font-size: 13px; padding: 0 24px; background: var(--surface-2); border-radius: 10px; }
