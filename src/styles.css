@@ -35,8 +35,9 @@
   --radius-sm: 9px;
   --font: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
 }
+/* Темна тема: за системою (поки тему не обрано вручну) або вибрана перемикачем */
 @media (prefers-color-scheme: dark) {
-  :root:not([data-theme='light']) {
+  :root:not([data-theme]) {
     color-scheme: dark;
     --bg: #121212;
     --surface: #1b1b1b;
@@ -70,6 +71,75 @@
     --shadow: 0 1px 2px rgba(0, 0, 0, .4);
     --shadow-lg: 0 12px 48px rgba(0, 0, 0, .6);
   }
+}
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --bg: #121212;
+  --surface: #1b1b1b;
+  --surface-2: #242424;
+  --border: #2e2e2e;
+  --border-strong: #3d3d3d;
+  --text: #efefef;
+  --text-2: #b0aea8;
+  --text-3: #918f88;
+  --accent: #f0563f;
+  --accent-hover: #ff6a52;
+  --accent-soft: #3a1f1a;
+  --accent-text: #ff8c78;
+  --series-1: #338ced;
+  --series-1-soft: #1b3a5c;
+  --cat-org: #338ced;
+  --cat-teatr: #e76624;
+  --cat-karabas: #00a888;
+  --cat-image: #d28e05;
+  --cat-other: #85837d;
+  --grid: #262626;
+  --axis: #3d3d3d;
+  --good: #3ccf55;
+  --good-soft: #15301a;
+  --warning: #fbb315;
+  --warning-bg: #33290f;
+  --serious: #f18a59;
+  --serious-bg: #3a2216;
+  --critical: #ff7071;
+  --critical-bg: #3a1818;
+  --shadow: 0 1px 2px rgba(0, 0, 0, .4);
+  --shadow-lg: 0 12px 48px rgba(0, 0, 0, .6);
+}
+/* Сіра (приглушена) тема: сірі поверхні, світлий текст */
+:root[data-theme='gray'] {
+  color-scheme: dark;
+  --bg: #2f3237;
+  --surface: #3a3d43;
+  --surface-2: #44484e;
+  --border: #4d5158;
+  --border-strong: #5e626a;
+  --text: #f3f3f4;
+  --text-2: #cdd0d5;
+  --text-3: #b3b6bd;
+  --accent: #f0563f;
+  --accent-hover: #ff6a52;
+  --accent-soft: #55352f;
+  --accent-text: #ffa594;
+  --series-1: #7db8f7;
+  --series-1-soft: #2e4a68;
+  --cat-org: #7db8f7;
+  --cat-teatr: #f08045;
+  --cat-karabas: #1fc19e;
+  --cat-image: #e6a51f;
+  --cat-other: #a3a19b;
+  --grid: #44474d;
+  --axis: #5e626a;
+  --good: #6edb80;
+  --good-soft: #2e4a34;
+  --warning: #ffc54a;
+  --warning-bg: #544628;
+  --serious: #f6a67f;
+  --serious-bg: #55392b;
+  --critical: #ff9090;
+  --critical-bg: #573435;
+  --shadow: 0 1px 2px rgba(0, 0, 0, .25), 0 4px 16px rgba(0, 0, 0, .15);
+  --shadow-lg: 0 12px 48px rgba(0, 0, 0, .45);
 }
 
 * { box-sizing: border-box; }
@@ -630,3 +700,9 @@ button.act-text { color: var(--text-2); }
   .act-changes { grid-template-columns: 1fr; gap: 0 0; }
   .act-changes dd { margin-bottom: 6px; }
 }
+
+/* ---------- Перемикач теми ---------- */
+.corner-theme { position: fixed; top: 12px; right: 12px; z-index: 5; }
+.theme-btn .icon { transition: transform .3s ease; }
+.theme-btn:hover .icon { transform: rotate(-15deg); }
+@media (prefers-reduced-motion: reduce) { .theme-btn .icon, .theme-btn:hover .icon { transition: none; transform: none; } }
