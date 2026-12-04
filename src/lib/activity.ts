@@ -1,0 +1,197 @@
+import { supabase } from '../supabase'
+import { fmtDate, fmtUsd, launchNo } from './format'
+
+/** Дії, які фіксує клієнт (решту пишуть тригери бази та edge-функції). */
+export type ClientAction = 'auth.login' | 'app.open' | 'password.change' | 'report.download' | 'report.view' | 'export.csv'
+
+/** Запис у журнал дій. Не блокує інтерфейс і не показує помилок — журнал не повинен заважати роботі. */
+export function logActivity(action: ClientAction, launchId: number | null = null, details: Record<string, unknown> = {}) {
+  void supabase.rpc('log_activity', { p_action: action, p_launch_id: launchId, p_details: details }).then(({ error }) => {
+    if (error) console.warn('activity log:', error.message)
+  })
+}
+
+const LOGIN_FLAG = 'act-login'
+const OPEN_FLAG = 'act-open:'
+
+/** Позначка після входу паролем: перший запис сесії буде «Вхід», а не «Відкриття застосунку». */
+export function markLogin() {
+  try {
+    sessionStorage.setItem(LOGIN_FLAG, '1')
+  } catch { /* ignore */ }
+}
+
+/** Один запис на вкладку браузера: вхід або відкриття застосунку з уже збереженою сесією. */
+export function logSessionStart(userId: string) {
+  try {
+    if (sessionStorage.getItem(OPEN_FLAG + userId)) return
+    const login = sessionStorage.getItem(LOGIN_FLAG) === '1'
+    sessionStorage.setItem(OPEN_FLAG + userId, '1')
+    sessionStorage.removeItem(LOGIN_FLAG)
+    logActivity(login ? 'auth.login' : 'app.open')
+  } catch {
+    logActivity('app.open')
+  }
+}
+
+export interface ActivityRow {
+  id: number
+  at: string
+  user_id: string | null
+  actor_email: string | null
+  action: string
+  launch_id: number | null
+  details: ActivityDetails
+}
+
+export interface ActivityDetails {
+  launch?: { row_no: number; source: string; event_name: string | null; city: string | null; event_date: string | null }
+  changes?: Record<string, { from: unknown; to: unknown }>
+  file_name?: string
+  email?: string
+  role?: string
+  from?: unknown
+  to?: unknown
+  full_name?: string | null
+  rows?: number
+  file?: string
+  checked?: number
+  updated?: number
+  failed?: number
+  [k: string]: unknown
+}
+
+export interface ActivitySummary {
+  user_id: string | null
+  actor_email: string | null
+  last_at: string
+  total: number
+  logins: number
+  launch_changes: number
+  report_uploads: number
+  report_reads: number
+  exports: number
+}
+
+export type ActionGroup = 'access' | 'launches' | 'reports' | 'export' | 'team'
+
+export const ACTIONS: Record<string, { label: string; group: ActionGroup; icon: 'key' | 'plus' | 'table' | 'trash' | 'upload' | 'download' | 'eye' | 'refresh' | 'users' | 'login' }> = {
+  'auth.login': { label: 'Вхід у систему', group: 'access', icon: 'login' },
+  'app.open': { label: 'Відкриття застосунку', group: 'access', icon: 'login' },
+  'password.change': { label: 'Зміна власного пароля', group: 'access', icon: 'key' },
+  'launch.create': { label: 'Створення запуску', group: 'launches', icon: 'plus' },
+  'launch.update': { label: 'Зміна запуску', group: 'launches', icon: 'table' },
+  'launch.delete': { label: 'Видалення запуску', group: 'launches', icon: 'trash' },
+  'spend.refresh': { label: 'Оновлення витрат з Meta', group: 'launches', icon: 'refresh' },
+  'report.upload': { label: 'Завантаження звіту', group: 'reports', icon: 'upload' },
+  'report.delete': { label: 'Видалення звіту', group: 'reports', icon: 'trash' },
+  'report.download': { label: 'Скачування звіту', group: 'reports', icon: 'download' },
+  'report.view': { label: 'Перегляд звіту', group: 'reports', icon: 'eye' },
+  'export.csv': { label: 'Експорт у CSV', group: 'export', icon: 'download' },
+  'member.create': { label: 'Додавання учасника', group: 'team', icon: 'users' },
+  'member.role': { label: 'Зміна ролі учасника', group: 'team', icon: 'users' },
+  'member.reset_password': { label: 'Новий тимчасовий пароль', group: 'team', icon: 'key' },
+  'member.delete': { label: 'Видалення учасника', group: 'team', icon: 'trash' },
+}
+
+export const GROUPS: { id: ActionGroup; label: string }[] = [
+  { id: 'access', label: 'Входи' },
+  { id: 'launches', label: 'Запуски' },
+  { id: 'reports', label: 'Звіти' },
+  { id: 'export', label: 'Експорт' },
+  { id: 'team', label: 'Команда' },
+]
+
+export const actionsOf = (g: ActionGroup) => Object.keys(ACTIONS).filter(a => ACTIONS[a].group === g)
+
+const ROLE_LABEL: Record<string, string> = { owner: 'Власник', editor: 'Редактор', viewer: 'Перегляд' }
+export const roleName = (r: unknown) => ROLE_LABEL[String(r)] ?? String(r ?? '—')
+
+/** Назви полів запуску для показу змін. */
+export const FIELD_LABELS: Record<string, string> = {
+  row_no: '№',
+  campaign_type: 'Тип РК',
+  task_date: 'Задача на запуск',
+  start_date: 'Старт РК',
+  event_date: 'Дата події',
+  event_name: 'Назва події',
+  city: 'Місто',
+  event_url: 'URL події',
+  adset_id: 'ID групи',
+  ads_manager_url: 'Ads Manager',
+  status: 'Статус',
+  daily_budget: 'Добовий бюджет',
+  total_budget: 'Загальний бюджет',
+  budget_note: 'Уточнення бюджету',
+  note: 'Примітка',
+  creative_link: 'Посилання на крео',
+  is_launched: 'Запуск',
+  is_reported: 'Звіт',
+  brief: 'Завдання на запуск',
+  ad_text: 'Текст оголошення',
+  headline: 'Заголовок',
+  meta_status: 'Статус групи у Meta',
+  meta_ad_link: 'Посилання в оголошенні',
+  first_impression_date: 'Перший день з показами',
+  last_impression_date: 'Останній день з показами',
+  spent_usd: 'Витрачено',
+  meta_comment: 'Примітка (Meta)',
+  source: 'Таблиця',
+}
+
+const MONEY = new Set(['daily_budget', 'total_budget', 'spent_usd'])
+
+export function fmtValue(field: string, v: unknown): string {
+  if (v === null || v === undefined || v === '') return '—'
+  if (typeof v === 'boolean') return v ? 'так' : 'ні'
+  if (MONEY.has(field)) return fmtUsd(Number(v))
+  if (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v)) return fmtDate(v)
+  return String(v)
+}
+
+export function launchLabel(d: ActivityDetails): string | null {
+  const l = d.launch
+  if (!l) return null
+  return [`№${launchNo(l)}`, l.event_name, l.city, l.event_date ? fmtDate(l.event_date) : null].filter(Boolean).join(' · ')
+}
+
+/** Короткий опис змісту дії (без самої назви дії). */
+export function describe(r: ActivityRow): string | null {
+  const d = r.details ?? {}
+  switch (r.action) {
+    case 'launch.update': {
+      const keys = Object.keys(d.changes ?? {})
+      return keys.length ? keys.map(k => FIELD_LABELS[k] ?? k).join(', ') : null
+    }
+    case 'report.upload':
+    case 'report.delete':
+    case 'report.download':
+    case 'report.view':
+      return d.file_name ?? null
+    case 'export.csv':
+      return [d.rows !== undefined ? `${d.rows} рядк.` : null, d.file].filter(Boolean).join(' · ') || null
+    case 'spend.refresh':
+      return d.checked !== undefined ? `перевірено ${d.checked}, змінено ${d.updated ?? 0}${d.failed ? `, помилок ${d.failed}` : ''}` : null
+    case 'member.create':
+      return `${d.full_name ? d.full_name + ' · ' : ''}${d.email ?? ''} · ${roleName(d.role)}`
+    case 'member.role':
+      return `${d.email ?? ''}: ${roleName(d.from)} → ${roleName(d.to)}`
+    case 'member.reset_password':
+    case 'member.delete':
+      return d.email ?? null
+    default:
+      return null
+  }
+}
+
+/** «щойно», «5 хв тому», «3 год тому», «вчора», «4 дн тому». */
+export function ago(iso: string, now = Date.now()): string {
+  const s = Math.max(0, Math.round((now - new Date(iso).getTime()) / 1000))
+  if (s < 60) return 'щойно'
+  const m = Math.round(s / 60)
+  if (m < 60) return `${m} хв тому`
+  const h = Math.round(m / 60)
+  if (h < 24) return `${h} год тому`
+  const days = Math.round(h / 24)
+  return days === 1 ? 'вчора' : `${days} дн тому`
+}

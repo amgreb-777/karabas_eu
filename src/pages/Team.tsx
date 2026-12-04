@@ -4,6 +4,7 @@ import { supabase } from '../supabase'
 import type { Member, Role } from '../types'
 import { roleLabel } from '../App'
 import { Icon } from '../components/Icon'
+import { ago, type ActivitySummary } from '../lib/activity'
 
 interface Credentials {
   email: string
@@ -39,7 +40,7 @@ export function inviteText(c: Credentials) {
   ].join('\n')
 }
 
-export default function Team({ role, myId, onChangePassword }: { role: Role; myId: string; onChangePassword: () => void }) {
+export default function Team({ role, myId, onChangePassword, onOpenActivity }: { role: Role; myId: string; onChangePassword: () => void; onOpenActivity: (userId: string) => void }) {
   const [members, setMembers] = useState<Member[]>([])
   const [email, setEmail] = useState('')
   const [name, setName] = useState('')
@@ -48,6 +49,7 @@ export default function Team({ role, myId, onChangePassword }: { role: Role; myI
   const [err, setErr] = useState<string | null>(null)
   const [creds, setCreds] = useState<Credentials | null>(null)
   const isOwner = role === 'owner'
+  const [lastSeen, setLastSeen] = useState<Map<string, string>>(new Map())
 
   async function load() {
     const { data } = await supabase.from('workspace_members').select('*').order('created_at')
@@ -56,6 +58,15 @@ export default function Team({ role, myId, onChangePassword }: { role: Role; myI
   useEffect(() => {
     load()
   }, [])
+  // Остання активність учасників — лише для власника (журнал читає тільки він)
+  useEffect(() => {
+    if (!isOwner) return
+    supabase.rpc('activity_summary', { p_since: null }).then(({ data }) => {
+      const m = new Map<string, string>()
+      for (const r of (data as ActivitySummary[] | null) ?? []) if (r.user_id) m.set(r.user_id, r.last_at)
+      setLastSeen(m)
+    })
+  }, [isOwner])
 
   async function create(e: React.FormEvent) {
     e.preventDefault()
@@ -137,6 +148,11 @@ export default function Team({ role, myId, onChangePassword }: { role: Role; myI
                 <b>{m.full_name || m.email}</b>
                 {m.user_id === myId && <span className="muted small"> (ви)</span>}
                 {m.full_name && <div className="muted small">{m.email}</div>}
+                {isOwner && (
+                  <button className="link-btn small" onClick={() => onOpenActivity(m.user_id)} title="Відкрити журнал дій учасника">
+                    {lastSeen.has(m.user_id) ? `Активність: ${ago(lastSeen.get(m.user_id)!)}` : 'Активності ще немає'}
+                  </button>
+                )}
               </div>
               {isOwner && m.user_id !== myId ? (
                 <div className="member-actions">
@@ -157,7 +173,7 @@ export default function Team({ role, myId, onChangePassword }: { role: Role; myI
       </div>
 
       <div className="card muted small roles-help">
-        <b>Ролі:</b> Власник — керує командою та даними; Редактор — додає та змінює запуски; Перегляд — лише читає дашборд і таблицю.
+        <b>Ролі:</b> Власник — керує командою та даними; Редактор — додає та змінює запуски; Перегляд — лише читає дашборд і таблицю та скачує звіти.{isOwner && ' Усі дії учасників фіксуються в «Журналі».'}
       </div>
 
       {creds && <CredentialsModal creds={creds} onClose={() => setCreds(null)} />}

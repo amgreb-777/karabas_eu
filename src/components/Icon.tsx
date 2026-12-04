@@ -25,6 +25,8 @@ const PATHS = {
   pause: 'M7 4h3v16H7zM14 4h3v16h-3z',
   mail: 'M3 5h18v14H3zM3 6l9 7 9-7',
   key: 'M15.5 7.5a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0zM12 11v10M12 17h3M12 20h2',
+  activity: 'M3 12h4l3-8 4 16 3-8h4',
+  login: 'M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4M10 17l5-5-5-5M15 12H3',
   share: 'M4 12v7a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-7M16 6l-4-4-4 4M12 2v13',
 } as const
 

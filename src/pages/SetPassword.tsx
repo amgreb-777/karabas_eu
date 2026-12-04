@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { supabase } from '../supabase'
+import { logActivity } from '../lib/activity'
 
 /** Встановлення власного пароля: обов'язково після входу з тимчасовим паролем, або за бажанням. */
 export default function SetPassword({ forced, onDone, onCancel }: { forced?: boolean; onDone: () => void; onCancel?: () => void }) {
@@ -17,6 +18,7 @@ export default function SetPassword({ forced, onDone, onCancel }: { forced?: boo
     const { error } = await supabase.auth.updateUser({ password: p1, data: { must_change_password: false } })
     setBusy(false)
     if (error) return setErr(/different from the old/i.test(error.message) ? 'Новий пароль має відрізнятися від тимчасового' : error.message)
+    logActivity('password.change', null, forced ? { first: true } : {})
     onDone()
   }
 
