@@ -93,15 +93,22 @@ export default function Launches({ rows, loading, canEdit, update, create, remov
   const types = useMemo(() => uniq(rows.map(r => r.campaign_type)), [rows])
   const cities = useMemo(() => uniq(rows.map(r => r.city)), [rows])
   const events = useMemo(() => uniq(rows.map(r => r.event_name)), [rows])
-  // Місяці — лише з вибраного року таблиці
-  const yearRows = useMemo(() => (year ? rows.filter(r => String(r.year) === year) : rows), [rows, year])
-  const months = useMemo(() => uniq(yearRows.map(r => monthKey(r.event_date))), [yearRows])
-  const startMonths = useMemo(() => uniq(yearRows.map(r => monthKey(r.start_date))), [yearRows])
+  // Варіанти у фільтрах — лише з вибраного року і таблиці (основна / teatr.org)
+  const scopeRows = useMemo(
+    () => rows.filter(r => (!year || String(r.year) === year) && (!src || (r.source === TEATR_SOURCE) === (src === 'teatr'))),
+    [rows, year, src],
+  )
+  const typeOptions = useMemo(() => uniq(scopeRows.map(r => r.campaign_type)), [scopeRows])
+  const cityOptions = useMemo(() => uniq(scopeRows.map(r => r.city)), [scopeRows])
+  const months = useMemo(() => uniq(scopeRows.map(r => monthKey(r.event_date))), [scopeRows])
+  const startMonths = useMemo(() => uniq(scopeRows.map(r => monthKey(r.start_date))), [scopeRows])
   useEffect(() => {
     if (loading) return
+    if (type && !typeOptions.includes(type)) setType('')
+    if (city && !cityOptions.includes(city)) setCity('')
     if (month && !months.includes(month)) setMonth('')
     if (startMonth && !startMonths.includes(startMonth)) setStartMonth('')
-  }, [loading, months, startMonths, month, startMonth])
+  }, [loading, typeOptions, cityOptions, months, startMonths, type, city, month, startMonth])
   const today = todayISO()
 
   const filtered = useMemo(() => {
@@ -302,11 +309,11 @@ export default function Launches({ rows, loading, canEdit, update, create, remov
         </select>
         <select value={type} onChange={e => setType(e.target.value)} aria-label="Тип РК">
           <option value="">Усі типи РК</option>
-          {types.map(t => <option key={t}>{t}</option>)}
+          {typeOptions.map(t => <option key={t}>{t}</option>)}
         </select>
         <select value={city} onChange={e => setCity(e.target.value)} aria-label="Місто">
           <option value="">Усі міста</option>
-          {cities.map(t => <option key={t}>{t}</option>)}
+          {cityOptions.map(t => <option key={t}>{t}</option>)}
         </select>
         <select value={month} onChange={e => setMonth(e.target.value)} aria-label="Місяць події">
           <option value="">Усі місяці події</option>
