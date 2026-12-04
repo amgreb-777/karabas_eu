@@ -106,41 +106,6 @@
   --shadow: 0 1px 2px rgba(0, 0, 0, .4);
   --shadow-lg: 0 12px 48px rgba(0, 0, 0, .6);
 }
-/* Сіра (приглушена) тема: сірі поверхні, світлий текст */
-:root[data-theme='gray'] {
-  color-scheme: dark;
-  --bg: #2f3237;
-  --surface: #3a3d43;
-  --surface-2: #44484e;
-  --border: #4d5158;
-  --border-strong: #5e626a;
-  --text: #f3f3f4;
-  --text-2: #cdd0d5;
-  --text-3: #b3b6bd;
-  --accent: #f0563f;
-  --accent-hover: #ff6a52;
-  --accent-soft: #55352f;
-  --accent-text: #ffa594;
-  --series-1: #7db8f7;
-  --series-1-soft: #2e4a68;
-  --cat-org: #7db8f7;
-  --cat-teatr: #f08045;
-  --cat-karabas: #1fc19e;
-  --cat-image: #e6a51f;
-  --cat-other: #a3a19b;
-  --grid: #44474d;
-  --axis: #5e626a;
-  --good: #6edb80;
-  --good-soft: #2e4a34;
-  --warning: #ffc54a;
-  --warning-bg: #544628;
-  --serious: #f6a67f;
-  --serious-bg: #55392b;
-  --critical: #ff9090;
-  --critical-bg: #573435;
-  --shadow: 0 1px 2px rgba(0, 0, 0, .25), 0 4px 16px rgba(0, 0, 0, .15);
-  --shadow-lg: 0 12px 48px rgba(0, 0, 0, .45);
-}
 
 * { box-sizing: border-box; }
 html, body { margin: 0; }
