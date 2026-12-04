@@ -12,6 +12,7 @@ import Activity from './pages/Activity'
 import { logSessionStart } from './lib/activity'
 import SetPassword from './pages/SetPassword'
 import { Icon } from './components/Icon'
+import { THEME_LABEL, useTheme } from './lib/theme'
 
 type Tab = 'dashboard' | 'launches' | 'team' | 'activity'
 const TABS: { id: Tab; label: string; icon: Parameters<typeof Icon>[0]['name'] }[] = [
@@ -36,6 +37,7 @@ export default function App() {
   const [changingPw, setChangingPw] = useState(false)
   const [intent, setIntent] = useState<LaunchesIntent | null>(null)
   const [activityUser, setActivityUser] = useState<string>('')
+  const ui = useTheme()
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data }) => {
@@ -67,8 +69,19 @@ export default function App() {
     if (enabled && userId) logSessionStart(userId)
   }, [enabled, userId])
 
+  const themeBtn = (
+    <button
+      className="btn ghost icon-only theme-btn"
+      title={`Тема: ${THEME_LABEL[ui.theme]}. Натисніть — ${THEME_LABEL[ui.next]}`}
+      aria-label={`Тема: ${THEME_LABEL[ui.theme]}. Перемкнути на ${THEME_LABEL[ui.next]}`}
+      onClick={ui.cycle}
+    >
+      <Icon name={ui.theme === 'light' ? 'sun' : ui.theme === 'dark' ? 'moon' : 'contrast'} />
+    </button>
+  )
+
   if (!ready) return <div className="splash"><div className="spinner" /></div>
-  if (!session) return <Login />
+  if (!session) return <><div className="corner-theme">{themeBtn}</div><Login /></>
   if (session.user.user_metadata?.must_change_password) return <SetPassword forced onDone={() => supabase.auth.refreshSession()} />
   if (role === undefined) return <div className="splash"><div className="spinner" /></div>
 
@@ -103,6 +116,7 @@ export default function App() {
         <div className="user">
           <span className="user-email" title={email}>{email}</span>
           {role && <span className={'role-badge role-' + role}>{roleLabel(role)}</span>}
+          {themeBtn}
           <button className="btn ghost icon-only" title="Змінити пароль" aria-label="Змінити пароль" onClick={() => setChangingPw(true)}>
             <Icon name="key" />
           </button>

@@ -10,6 +10,13 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
     <title>Карабас · Запуски</title>
+    <script>
+      // Тема, вибрана перемикачем, — до першого кадру, щоб не блимало
+      try {
+        var t = localStorage.getItem('theme')
+        if (t === 'light' || t === 'dark' || t === 'gray') document.documentElement.dataset.theme = t
+      } catch (e) {}
+    </script>
   </head>
   <body>
     <div id="root"></div>
