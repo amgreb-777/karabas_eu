@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react'
 
-export type Theme = 'light' | 'dark' | 'gray'
+export type Theme = 'light' | 'dark'
 const KEY = 'theme'
-const ORDER: Theme[] = ['light', 'dark', 'gray']
-export const THEME_LABEL: Record<Theme, string> = { light: 'світла', dark: 'темна', gray: 'сіра' }
-const BAR: Record<Theme, string> = { light: '#f6f5f2', dark: '#121212', gray: '#2f3237' }
+const ORDER: Theme[] = ['light', 'dark']
+export const THEME_LABEL: Record<Theme, string> = { light: 'світла', dark: 'темна' }
+const BAR: Record<Theme, string> = { light: '#f6f5f2', dark: '#121212' }
 
 function stored(): Theme | null {
   try {

@@ -76,7 +76,7 @@ export default function App() {
       aria-label={`Тема: ${THEME_LABEL[ui.theme]}. Перемкнути на ${THEME_LABEL[ui.next]}`}
       onClick={ui.cycle}
     >
-      <Icon name={ui.theme === 'light' ? 'sun' : ui.theme === 'dark' ? 'moon' : 'contrast'} />
+      <Icon name={ui.theme === 'light' ? 'sun' : 'moon'} />
     </button>
   )
 
