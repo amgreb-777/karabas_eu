@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { supabase } from '../supabase'
+import { markLogin } from '../lib/activity'
 
 export default function Login() {
   const [email, setEmail] = useState('')
@@ -11,6 +12,7 @@ export default function Login() {
     e.preventDefault()
     setBusy(true)
     setErr(null)
+    markLogin()
     const { error } = await supabase.auth.signInWithPassword({ email: email.trim().toLowerCase(), password: password.trim() })
     if (error) setErr(error.message === 'Invalid login credentials' ? 'Невірний логін або пароль' : error.message)
     setBusy(false)

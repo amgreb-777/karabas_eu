@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { supabase } from '../supabase'
 import type { LaunchReport } from '../types'
+import { logActivity } from './activity'
 
 const PAGE = 1000
 const BUCKET = 'reports'
@@ -96,6 +97,7 @@ export type ReportsApi = ReturnType<typeof useReports>
 export async function downloadReport(rep: LaunchReport) {
   const { data, error } = await supabase.storage.from(BUCKET).download(rep.storage_path)
   if (error || !data) throw error ?? new Error('Не вдалося завантажити файл')
+  logActivity('report.download', rep.launch_id, { file_name: rep.file_name, report_id: rep.id })
   const a = document.createElement('a')
   a.href = URL.createObjectURL(data)
   a.download = rep.file_name
@@ -113,6 +115,7 @@ export async function openReport(rep: LaunchReport) {
     win?.close()
     throw error ?? new Error('Не вдалося відкрити файл')
   }
+  logActivity('report.view', rep.launch_id, { file_name: rep.file_name, report_id: rep.id })
   if (win) win.location.href = data.signedUrl
   else window.location.href = data.signedUrl
 }

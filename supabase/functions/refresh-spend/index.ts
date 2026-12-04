@@ -77,7 +77,7 @@ Deno.serve(async req => {
   const { data: authData } = await admin.auth.getUser(jwt)
   const caller = authData?.user
   if (!caller) return json({ error: 'Потрібно увійти' }, 401)
-  const { data: me } = await admin.from('workspace_members').select('role').eq('user_id', caller.id).maybeSingle()
+  const { data: me } = await admin.from('workspace_members').select('role, email').eq('user_id', caller.id).maybeSingle()
   if (me?.role !== 'owner' && me?.role !== 'editor') return json({ error: 'Оновлювати витрати можуть власник і редактори' }, 403)
 
   const token = Deno.env.get('META_ACCESS_TOKEN')
@@ -123,5 +123,13 @@ Deno.serve(async req => {
 
   if (ids.length && result.failed.length === ids.length)
     return json({ error: `Meta не повернула дані: ${result.failed[0].error}`, failed: result.failed }, 502)
+  // Журнал дій (сам запуск оновлення; окремі рядки, змінені сервісом, тригер не пише)
+  const { error: logErr } = await admin.from('activity_log').insert({
+    user_id: caller.id,
+    actor_email: me?.email ?? caller.email,
+    action: 'spend.refresh',
+    details: { from, checked: rows.length, updated, failed: result.failed.length },
+  })
+  if (logErr) console.error('activity_log', logErr.message)
   return json({ from, checked: rows.length, adsets: ids.length, updated, total: Math.round(total * 100) / 100, failed: result.failed, synced_at: now })
 })

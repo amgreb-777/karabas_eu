@@ -8,15 +8,20 @@ import Login from './pages/Login'
 import Dashboard from './pages/Dashboard'
 import Launches, { type LaunchesIntent } from './pages/Launches'
 import Team from './pages/Team'
+import Activity from './pages/Activity'
+import { logSessionStart } from './lib/activity'
 import SetPassword from './pages/SetPassword'
 import { Icon } from './components/Icon'
 
-type Tab = 'dashboard' | 'launches' | 'team'
+type Tab = 'dashboard' | 'launches' | 'team' | 'activity'
 const TABS: { id: Tab; label: string; icon: Parameters<typeof Icon>[0]['name'] }[] = [
   { id: 'dashboard', label: 'Дашборд', icon: 'chart' },
   { id: 'launches', label: 'Запуски', icon: 'table' },
   { id: 'team', label: 'Команда', icon: 'users' },
+  { id: 'activity', label: 'Журнал', icon: 'activity' },
 ]
+/** Журнал дій бачить лише власник */
+const OWNER_TABS: Tab[] = ['activity']
 
 function readTab(): Tab {
   const h = window.location.hash.replace('#', '')
@@ -30,6 +35,7 @@ export default function App() {
   const [tab, setTab] = useState<Tab>(readTab)
   const [changingPw, setChangingPw] = useState(false)
   const [intent, setIntent] = useState<LaunchesIntent | null>(null)
+  const [activityUser, setActivityUser] = useState<string>('')
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data }) => {
@@ -56,6 +62,10 @@ export default function App() {
   const enabled = !!session && !!role && !session.user.user_metadata?.must_change_password
   const data = useLaunches(enabled)
   const reports = useReports(enabled)
+  const userId = session?.user.id
+  useEffect(() => {
+    if (enabled && userId) logSessionStart(userId)
+  }, [enabled, userId])
 
   if (!ready) return <div className="splash"><div className="spinner" /></div>
   if (!session) return <Login />
@@ -69,6 +79,8 @@ export default function App() {
     window.scrollTo({ top: 0 })
   }
   const email = session.user.email ?? ''
+  const tabs = TABS.filter(t => !OWNER_TABS.includes(t.id) || role === 'owner')
+  const current: Tab = tabs.some(t => t.id === tab) ? tab : 'dashboard'
 
   return (
     <div className="app">
@@ -81,8 +93,8 @@ export default function App() {
           </div>
         </div>
         <nav className="tabs" aria-label="Розділи">
-          {TABS.map(t => (
-            <button key={t.id} className={'tab' + (tab === t.id ? ' active' : '')} onClick={() => go(t.id)}>
+          {tabs.map(t => (
+            <button key={t.id} className={'tab' + (current === t.id ? ' active' : '')} onClick={() => go(t.id)}>
               <Icon name={t.icon} />
               {t.label}
             </button>
@@ -108,20 +120,22 @@ export default function App() {
           </div>
         ) : data.error ? (
           <div className="empty-state card"><h2>Помилка завантаження</h2><p>{data.error}</p><button className="btn" onClick={data.reload}>Спробувати ще</button></div>
-        ) : tab === 'dashboard' ? (
+        ) : current === 'dashboard' ? (
           <Dashboard rows={data.rows} loading={data.loading} onOpenLaunches={i => go('launches', i ?? null)} />
-        ) : tab === 'launches' ? (
+        ) : current === 'launches' ? (
           <Launches {...data} reports={reports} intent={intent} canEdit={role === 'owner' || role === 'editor'} />
+        ) : current === 'activity' ? (
+          <Activity myId={session.user.id} user={activityUser} onUserChange={setActivityUser} onOpenLaunch={id => go('launches', { openId: id })} />
         ) : (
-          <Team role={role} myId={session.user.id} onChangePassword={() => setChangingPw(true)} />
+          <Team role={role} myId={session.user.id} onChangePassword={() => setChangingPw(true)} onOpenActivity={uid => { setActivityUser(uid); go('activity') }} />
         )}
       </main>
 
       {changingPw && <SetPassword onDone={() => setChangingPw(false)} onCancel={() => setChangingPw(false)} />}
 
       <nav className="bottom-nav" aria-label="Розділи">
-        {TABS.map(t => (
-          <button key={t.id} className={tab === t.id ? 'active' : ''} onClick={() => go(t.id)}>
+        {tabs.map(t => (
+          <button key={t.id} className={current === t.id ? 'active' : ''} onClick={() => go(t.id)}>
             <Icon name={t.icon} />
             <span>{t.label}</span>
           </button>

@@ -6,6 +6,7 @@ import { Icon } from '../components/Icon'
 import LaunchEditor from '../components/LaunchEditor'
 import ReportButton from '../components/ReportButton'
 import type { ReportsApi } from '../lib/useReports'
+import { logActivity } from '../lib/activity'
 
 type SortKey = 'row_no' | 'event_date' | 'start_date' | 'city' | 'event_name' | 'campaign_type' | 'daily_budget' | 'total_budget' | 'spent_usd' | 'status'
 type Period = 'all' | 'upcoming' | 'past'
@@ -55,6 +56,7 @@ export default function Launches({ rows, loading, canEdit, update, create, remov
   const [src, setSrc] = useState<'' | 'main' | 'teatr'>(intent?.openId || intent?.flag !== undefined ? '' : prefs.src ?? '')
   const [month, setMonth] = useState<string>('')
   const [startMonth, setStartMonth] = useState<string>('')
+  const [hasRep, setHasRep] = useState<'' | 'with' | 'without'>('')
   const [period, setPeriod] = useState<Period>(intent?.period ?? (intent?.openId ? 'all' : prefs.period ?? 'all'))
   const [flag, setFlag] = useState<'' | 'not_launched' | 'not_reported'>(intent?.flag ?? '')
   const [sort, setSort] = useState<{ key: SortKey; dir: 1 | -1 }>(prefs.sort ?? { key: 'row_no', dir: -1 })
@@ -82,7 +84,7 @@ export default function Launches({ rows, loading, canEdit, update, create, remov
     } catch { /* ignore */ }
   }, [status, type, period, sort, pageSize, yearSel, src])
 
-  useEffect(() => setPage(0), [q, status, type, city, month, startMonth, period, flag, sort, pageSize, year, src])
+  useEffect(() => setPage(0), [q, status, type, city, month, startMonth, hasRep, period, flag, sort, pageSize, year, src])
 
   useEffect(() => {
     if (!toast) return
@@ -121,6 +123,7 @@ export default function Launches({ rows, loading, canEdit, update, create, remov
       if (city && r.city !== city) return false
       if (month && monthKey(r.event_date) !== month) return false
       if (startMonth && monthKey(r.start_date) !== startMonth) return false
+      if (hasRep && (reports.byLaunch.get(r.id)?.length ? 'with' : 'without') !== hasRep) return false
       if (period === 'upcoming' && !(r.event_date && r.event_date >= today)) return false
       if (period === 'past' && !(r.event_date && r.event_date < today)) return false
       if (flag === 'not_launched' && r.is_launched) return false
@@ -141,7 +144,7 @@ export default function Launches({ rows, loading, canEdit, update, create, remov
       return (av < bv ? -1 : 1) * dir
     })
     return out
-  }, [rows, q, status, type, city, month, startMonth, period, flag, sort, today, year, src])
+  }, [rows, q, status, type, city, month, startMonth, hasRep, reports.byLaunch, period, flag, sort, today, year, src])
 
   const pages = Math.max(1, Math.ceil(filtered.length / pageSize))
   const visible = filtered.slice(page * pageSize, page * pageSize + pageSize)
@@ -230,9 +233,9 @@ export default function Launches({ rows, loading, canEdit, update, create, remov
     )
   }
 
-  const activeFilters = [status, type, city, month, startMonth, flag, src].filter(Boolean).length + (period !== 'all' ? 1 : 0)
+  const activeFilters = [status, type, city, month, startMonth, hasRep, flag, src].filter(Boolean).length + (period !== 'all' ? 1 : 0)
   const resetFilters = () => {
-    setStatus(''); setType(''); setCity(''); setMonth(''); setStartMonth(''); setPeriod('all'); setFlag(''); setSrc(''); setQ('')
+    setStatus(''); setType(''); setCity(''); setMonth(''); setStartMonth(''); setHasRep(''); setPeriod('all'); setFlag(''); setSrc(''); setQ('')
   }
 
   const Th = ({ k, children, className }: { k: SortKey; children: React.ReactNode; className?: string }) => (
@@ -253,7 +256,11 @@ export default function Launches({ rows, loading, canEdit, update, create, remov
             {!loading && lastSync && <span className="hide-sm"> · витрати з Meta: {fmtDateTime(lastSync)}</span>}</p>
         </div>
         <div className="head-actions">
-          <button className="btn" onClick={() => download(`zapusky-karabas-${year || 'vsi'}-${today}.csv`, toCsv(filtered))} title="Експорт відфільтрованих рядків у CSV">
+          <button className="btn" onClick={() => {
+            const file = `zapusky-karabas-${year || 'vsi'}-${today}.csv`
+            download(file, toCsv(filtered))
+            logActivity('export.csv', null, { file, rows: filtered.length })
+          }} title="Експорт відфільтрованих рядків у CSV">
             <Icon name="download" /><span className="hide-sm">CSV</span>
           </button>
           {canEdit && (
@@ -322,6 +329,11 @@ export default function Launches({ rows, loading, canEdit, update, create, remov
         <select value={startMonth} onChange={e => setStartMonth(e.target.value)} aria-label="Місяць запуску">
           <option value="">Усі місяці запуску</option>
           {startMonths.map(m => <option key={m} value={m}>Запуск: {monthLabel(m, true).toLowerCase()}</option>)}
+        </select>
+        <select value={hasRep} onChange={e => setHasRep(e.target.value as typeof hasRep)} aria-label="Звіт">
+          <option value="">Зі звітом і без</option>
+          <option value="with">Є звіт (скріншот)</option>
+          <option value="without">Немає звіту</option>
         </select>
         {flag && (
           <button className="chip" onClick={() => setFlag('')} aria-label="Скинути відмітку">
