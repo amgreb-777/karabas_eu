@@ -3,6 +3,7 @@
 // Тіло запиту:
 //   {}                      — дані за вчора (плитка «Зараз у показі»);
 //   { "month": "2026-12" }  — по днях за місяць (графік «Витрати по днях»);
+//   { "year": "2026" }      — по днях за рік (графік у режимі «рік», групується по місяцях на клієнті);
 //   "force": true           — оновити з Meta без кешу.
 // Дні — за часовим поясом кабінету. Результат кешується в account_spend на 30 хв
 // (завершені місяці — без повторних запитів, якщо їх уже оновили після закінчення місяця).
@@ -22,7 +23,7 @@ const GRAPH = `https://graph.facebook.com/${Deno.env.get('META_API_VERSION') ?? 
 const ACCOUNTS = ['2561727168288', '1065768749678462']
 const TZ = 'Europe/Kyiv'
 const CACHE_MS = 30 * 60_000
-const FIRST_MONTH = '2023-10' // Meta зберігає статистику лише ~37 місяців
+const KEEP_MONTHS = 37 // Meta віддає статистику лише за останні 37 місяців
 
 class MetaError extends Error {}
 
@@ -43,6 +44,12 @@ function dayIn(tz: string, days = 0) {
 }
 function addDays(iso: string, days: number) {
   return new Date(Date.parse(iso + 'T00:00:00Z') + days * 86400_000).toISOString().slice(0, 10)
+}
+/** Найраніший день, за який Meta ще віддає статистику. */
+function floorDay(today: string) {
+  const d = new Date(today + 'T00:00:00Z')
+  d.setUTCMonth(d.getUTCMonth() - KEEP_MONTHS)
+  return addDays(d.toISOString().slice(0, 10), 1)
 }
 function monthEnd(month: string) {
   const [y, m] = month.split('-').map(Number)
@@ -65,17 +72,24 @@ Deno.serve(async req => {
   const { data: me } = await admin.from('workspace_members').select('role').eq('user_id', caller.id).maybeSingle()
   if (!me) return json({ error: 'Немає доступу до робочого простору' }, 403)
 
-  const { force, month } = await req.json().catch(() => ({}))
+  const { force, month, year } = await req.json().catch(() => ({}))
   const today = dayIn(TZ)
+  const range = month !== undefined || year !== undefined
   let since: string, until: string
   if (month !== undefined) {
     if (typeof month !== 'string' || !/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return json({ error: 'Невірний місяць' }, 400)
-    if (month < FIRST_MONTH || month > today.slice(0, 7)) return json({ ok: true, cached: true, rows: [] })
     since = `${month}-01`
-    until = monthEnd(month) < today ? monthEnd(month) : today
+    until = monthEnd(month)
+  } else if (year !== undefined) {
+    if (typeof year !== 'string' || !/^\d{4}$/.test(year)) return json({ error: 'Невірний рік' }, 400)
+    since = `${year}-01-01`
+    until = `${year}-12-31`
   } else {
     since = until = dayIn(TZ, -1)
   }
+  if (until > today) until = today
+  if (since < floorDay(today)) since = floorDay(today)
+  if (since > until) return json({ ok: true, cached: true, rows: [] })
 
   // Кеш: свіжий (30 хв) або завершений місяць, оновлений щонайменше через 3 дні після його кінця
   if (!force) {
@@ -83,11 +97,11 @@ Deno.serve(async req => {
     const rows = (cached ?? []) as Row[]
     // Повнота: за вчора — є рядок по кожному кабінету; за місяць — є кожен день діапазону
     // (хоча б в одному кабінеті; інакше кеш дня з плитки «вчора» видавався б за весь місяць)
-    const complete = month === undefined
+    const complete = !range
       ? new Set(rows.map(r => r.account_id)).size === ACCOUNTS.length
       : new Set(rows.map(r => r.day)).size === (Date.parse(until) - Date.parse(since)) / 86400_000 + 1
     const fresh = rows.every(r => Date.now() - Date.parse(r.synced_at) < CACHE_MS)
-    const settled = month !== undefined && rows.every(r => r.synced_at.slice(0, 10) > addDays(until, 3))
+    const settled = range && rows.every(r => r.synced_at.slice(0, 10) > addDays(until, 3))
     if (complete && (fresh || settled)) return json({ ok: true, cached: true, rows })
   }
 
@@ -125,7 +139,7 @@ Deno.serve(async req => {
           next = body.paging?.next ?? null
         }
         // День без показів Meta не повертає — зберігаємо нуль для «вчора», щоб плитка не брала старі дані
-        if (month === undefined && !out.length) out.push({ account_id: id, day: since, account_name: acc.name ?? null, currency: acc.currency ?? null, spend: 0, impressions: 0, link_clicks: 0, synced_at: now })
+        if (!range && !out.length) out.push({ account_id: id, day: since, account_name: acc.name ?? null, currency: acc.currency ?? null, spend: 0, impressions: 0, link_clicks: 0, synced_at: now })
         return out
       }),
     )
