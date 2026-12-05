@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import type { Launch } from '../types'
-import { BarList, Meter, StackedColumnChart, type Datum, type StackDatum } from '../components/Charts'
+import { BarList, StackedColumnChart, type Datum, type StackDatum } from '../components/Charts'
 import { daysUntil, fmtDate, fmtDateTime, fmtNum, fmtUsd, launchNo, monthKey, needsReport, monthLabel, TEATR_SOURCE, todayISO } from '../lib/format'
 import type { LaunchesIntent } from './Launches'
 import { Icon } from '../components/Icon'
@@ -90,8 +90,6 @@ export default function Dashboard({ rows: rawRows, loading, onOpenLaunches }: { 
     const dailyActive = active.reduce((s, r) => s + (r.daily_budget ?? 0), 0)
     const events = new Set(scoped.map(r => `${r.event_name}|${r.city}|${r.event_date}`)).size
     const cities = new Set(scoped.map(r => r.city).filter(c => c && c !== 'Україна')).size
-    const launched = scoped.filter(r => r.is_launched)
-    const pastLaunched = launched.filter(r => needsReport(r) && r.event_date && r.event_date < today)
     return {
       total: scoped.length,
       active: active.length,
@@ -101,11 +99,8 @@ export default function Dashboard({ rows: rawRows, loading, onOpenLaunches }: { 
       totalBudget: total,
       events,
       cities,
-      launched: launched.length,
-      reported: pastLaunched.filter(r => r.is_reported).length,
-      pastLaunched: pastLaunched.length,
     }
-  }, [scoped, today])
+  }, [scoped])
 
   // Кількість запусків за місяцем старту РК з розбивкою за категоріями бюджету
   const launchesByMonth = useMemo(() => {
@@ -217,9 +212,8 @@ export default function Dashboard({ rows: rawRows, loading, onOpenLaunches }: { 
 
   const attention = useMemo(() => {
     const overdue = allRows.filter(r => r.status === 'в показе' && r.event_date && r.event_date < today)
-    const notLaunched = allRows.filter(r => !r.is_launched && r.status === 'в показе' && r.event_date && r.event_date >= today)
     const noReport = allRows.filter(r => needsReport(r) && r.is_launched && !r.is_reported && r.event_date && r.event_date < today && r.event_date >= shiftDays(today, -30))
-    return { overdue, notLaunched, noReport }
+    return { overdue, noReport }
   }, [allRows, today])
 
   const upcoming = useMemo(
@@ -300,20 +294,14 @@ export default function Dashboard({ rows: rawRows, loading, onOpenLaunches }: { 
         <Kpi label="Зараз у показі" value={fmtNum(kpi.active)} sub={`${fmtUsd(kpi.dailyActive)} / добу`} accent />
         <Kpi label="Витрачено (Meta)" value={fmtUsd(Math.round(kpi.spent))} sub={`дані по ${fmtNum(kpi.withSpent)} групах`} />
         <Kpi label="Загальні бюджети" value={fmtUsd(kpi.totalBudget)} sub="сума поля «загальний бюджет»" />
-        <Kpi label="Запущено" value={fmtNum(kpi.launched)} sub={`${kpi.total ? Math.round((kpi.launched / kpi.total) * 100) : 0}% від задач`} />
-        <div className="kpi card">
-          <Meter value={kpi.reported} total={kpi.pastLaunched} label="Звіти по минулих подіях" />
-        </div>
       </section>
 
-      {(attention.overdue.length > 0 || attention.notLaunched.length > 0 || attention.noReport.length > 0) && (
+      {(attention.overdue.length > 0 || attention.noReport.length > 0) && (
         <section className="card attention">
           <h3><Icon name="alert" /> Потребують уваги</h3>
           <div className="attention-grid">
             <AttentionItem tone="critical" count={attention.overdue.length} title="Подія минула, РК ще «в показі»" items={attention.overdue}
               onOpen={id => onOpenLaunches({ openId: id })} onShowAll={() => onOpenLaunches({ status: 'в показе', period: 'past', flag: '' })} />
-            <AttentionItem tone="warning" count={attention.notLaunched.length} title="Не відмічено «Запуск» для майбутніх подій" items={attention.notLaunched}
-              onOpen={id => onOpenLaunches({ openId: id })} onShowAll={() => onOpenLaunches({ status: 'в показе', period: 'upcoming', flag: 'not_launched' })} />
             <AttentionItem tone="serious" count={attention.noReport.length} title="Без звіту (події за останні 30 днів)" items={attention.noReport}
               onOpen={id => onOpenLaunches({ openId: id })} onShowAll={() => onOpenLaunches({ status: '', period: 'past', flag: 'not_reported' })} />
           </div>
