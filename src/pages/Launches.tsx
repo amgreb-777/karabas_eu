@@ -6,15 +6,18 @@ import { Icon } from '../components/Icon'
 import LaunchEditor from '../components/LaunchEditor'
 import ReportButton from '../components/ReportButton'
 import type { ReportsApi } from '../lib/useReports'
-import { logActivity } from '../lib/activity'
+import { logActivity, type SpendReport } from '../lib/activity'
+import SpendReportDialog from '../components/SpendReport'
 
 type SortKey = 'row_no' | 'event_date' | 'start_date' | 'city' | 'event_name' | 'campaign_type' | 'daily_budget' | 'total_budget' | 'spent_usd' | 'status'
 type Period = 'all' | 'upcoming' | 'past'
 
+/** Розділ «Запуски» показує лише таблицю цього року (попередні роки — на дашборді). */
+export const LAUNCHES_YEAR = 2026
+
 /** Перехід з дашборду: відкрити конкретний запуск або таблицю з готовими фільтрами. */
 export interface LaunchesIntent {
   openId?: number
-  year?: string
   status?: string
   period?: Period
   flag?: '' | 'not_launched' | 'not_reported'
@@ -42,14 +45,14 @@ function loadPrefs() {
   }
 }
 
-export default function Launches({ rows, loading, canEdit, update, create, remove, reports, reload, intent }: Props) {
+export default function Launches({ rows: allRows, loading, canEdit, update, create, remove, reports, reload, intent }: Props) {
+  const rows = useMemo(() => allRows.filter(r => r.year === LAUNCHES_YEAR), [allRows])
   const [syncing, setSyncing] = useState(false)
+  const [spendReport, setSpendReport] = useState<SpendReport | null>(null)
   const lastSync = useMemo(() => rows.reduce<string | null>((m, r) => (r.spent_synced_at && (!m || r.spent_synced_at > m) ? r.spent_synced_at : m), null), [rows])
   const prefs = useMemo(loadPrefs, [])
   const [q, setQ] = useState('')
-  const years = useMemo(() => [...new Set(rows.map(r => r.year))].sort((a, b) => b - a), [rows])
-  const [yearSel, setYearSel] = useState<string>(intent?.year ?? prefs.year ?? 'auto')
-  const year = yearSel === 'auto' ? String(years[0] ?? '') : yearSel
+  const year = String(LAUNCHES_YEAR)
   const [status, setStatus] = useState<string>(intent?.status ?? (intent?.openId ? '' : prefs.status ?? ''))
   const [type, setType] = useState<string>(prefs.type ?? '')
   const [city, setCity] = useState<string>('')
@@ -80,11 +83,11 @@ export default function Launches({ rows, loading, canEdit, update, create, remov
 
   useEffect(() => {
     try {
-      localStorage.setItem('launches-prefs', JSON.stringify({ status, type, period, sort, pageSize, year: yearSel, src }))
+      localStorage.setItem('launches-prefs', JSON.stringify({ status, type, period, sort, pageSize, src }))
     } catch { /* ignore */ }
-  }, [status, type, period, sort, pageSize, yearSel, src])
+  }, [status, type, period, sort, pageSize, src])
 
-  useEffect(() => setPage(0), [q, status, type, city, month, startMonth, hasRep, period, flag, sort, pageSize, year, src])
+  useEffect(() => setPage(0), [q, status, type, city, month, startMonth, hasRep, period, flag, sort, pageSize, src])
 
   useEffect(() => {
     if (!toast) return
@@ -97,8 +100,8 @@ export default function Launches({ rows, loading, canEdit, update, create, remov
   const events = useMemo(() => uniq(rows.map(r => r.event_name)), [rows])
   // Варіанти у фільтрах — лише з вибраного року і таблиці (основна / teatr.org)
   const scopeRows = useMemo(
-    () => rows.filter(r => (!year || String(r.year) === year) && (!src || (r.source === TEATR_SOURCE) === (src === 'teatr'))),
-    [rows, year, src],
+    () => rows.filter(r => !src || (r.source === TEATR_SOURCE) === (src === 'teatr')),
+    [rows, src],
   )
   const typeOptions = useMemo(() => uniq(scopeRows.map(r => r.campaign_type)), [scopeRows])
   const cityOptions = useMemo(() => uniq(scopeRows.map(r => r.city)), [scopeRows])
@@ -116,7 +119,6 @@ export default function Launches({ rows, loading, canEdit, update, create, remov
   const filtered = useMemo(() => {
     const needle = q.trim().toLowerCase()
     const out = rows.filter(r => {
-      if (year && String(r.year) !== year) return false
       if (status && r.status !== status) return false
       if (src && (r.source === TEATR_SOURCE) !== (src === 'teatr')) return false
       if (type && r.campaign_type !== type) return false
@@ -144,7 +146,7 @@ export default function Launches({ rows, loading, canEdit, update, create, remov
       return (av < bv ? -1 : 1) * dir
     })
     return out
-  }, [rows, q, status, type, city, month, startMonth, hasRep, reports.byLaunch, period, flag, sort, today, year, src])
+  }, [rows, q, status, type, city, month, startMonth, hasRep, reports.byLaunch, period, flag, sort, today, src])
 
   const pages = Math.max(1, Math.ceil(filtered.length / pageSize))
   const visible = filtered.slice(page * pageSize, page * pageSize + pageSize)
@@ -189,8 +191,7 @@ export default function Launches({ rows, loading, canEdit, update, create, remov
         throw new Error(msg)
       }
       await reload?.()
-      const failed = data.failed?.length ? `, не знайдено груп: ${data.failed.length}` : ''
-      setToast(`Витрати оновлено: ${data.checked} подій, змінено ${data.updated}, разом ${fmtUsd(data.total)}${failed}`)
+      setSpendReport(data as SpendReport)
     } catch (e) {
       setToast('Не вдалося оновити витрати: ' + (e as Error).message)
     } finally {
@@ -252,12 +253,12 @@ export default function Launches({ rows, loading, canEdit, update, create, remov
       <div className="page-head">
         <div>
           <h1>Запуски</h1>
-          <p className="muted">{loading ? 'Завантаження…' : `${fmtNum(filtered.length)} з ${fmtNum(rows.length)} записів`}
+          <p className="muted">{loading ? 'Завантаження…' : `Таблиця ${LAUNCHES_YEAR} · ${fmtNum(filtered.length)} з ${fmtNum(rows.length)} записів`}
             {!loading && lastSync && <span className="hide-sm"> · витрати з Meta: {fmtDateTime(lastSync)}</span>}</p>
         </div>
         <div className="head-actions">
           <button className="btn" onClick={() => {
-            const file = `zapusky-karabas-${year || 'vsi'}-${today}.csv`
+            const file = `zapusky-karabas-${year}-${today}.csv`
             download(file, toCsv(filtered))
             logActivity('export.csv', null, { file, rows: filtered.length })
           }} title="Експорт відфільтрованих рядків у CSV">
@@ -287,10 +288,6 @@ export default function Launches({ rows, loading, canEdit, update, create, remov
           <Icon name="search" size={16} />
           <input type="search" placeholder="Пошук: подія, місто, ID, №…" value={q} onChange={e => setQ(e.target.value)} />
         </label>
-        <select className="year-select" value={yearSel === 'auto' ? year : yearSel} onChange={e => setYearSel(e.target.value)} aria-label="Рік таблиці">
-          {years.map(y => <option key={y} value={String(y)}>Таблиця {y}</option>)}
-          <option value="">Усі роки</option>
-        </select>
         <div className="seg" role="group" aria-label="Період">
           {(['all', 'upcoming', 'past'] as Period[]).map(p => (
             <button key={p} className={period === p ? 'on' : ''} onClick={() => setPeriod(p)}>
@@ -376,7 +373,7 @@ export default function Launches({ rows, loading, canEdit, update, create, remov
               const d = daysUntil(r.event_date)
               return (
                 <tr key={r.id} onClick={() => setEditing(r)} className={r.status === 'в показе' ? 'is-active' : ''}>
-                  <td className="c-no muted">{launchNo(r)}{!year && <small className="yr">{r.year}</small>}</td>
+                  <td className="c-no muted">{launchNo(r)}</td>
                   <td><span className="type-tag" title={r.campaign_type ?? ''}>{r.campaign_type ?? '—'}</span></td>
                   <td className="nowrap">{fmtDate(r.start_date, true)}</td>
                   <td className="nowrap">
@@ -423,7 +420,7 @@ export default function Launches({ rows, loading, canEdit, update, create, remov
           return (
             <li key={r.id} className={'lcard card' + (r.status === 'в показе' ? ' is-active' : '')} onClick={() => setEditing(r)}>
               <div className="lcard-top">
-                <span className="muted small">{!year && `${r.year} · `}№{launchNo(r)} · {r.campaign_type}</span>
+                <span className="muted small">№{launchNo(r)} · {r.campaign_type}</span>
                 <span onClick={e => e.stopPropagation()}>
                   <StatusPill status={r.status} disabled={!canEdit} onClick={() => quick(r, { status: r.status === 'в показе' ? 'стоп' : 'в показе' })} />
                 </span>
@@ -497,6 +494,18 @@ export default function Launches({ rows, loading, canEdit, update, create, remov
         />
       )}
 
+      {spendReport && (
+        <SpendReportDialog
+          report={spendReport}
+          onClose={() => setSpendReport(null)}
+          onOpen={id => {
+            const r = rows.find(x => x.id === id)
+            if (!r) return
+            setSpendReport(null)
+            setEditing(r)
+          }}
+        />
+      )}
       {toast && <div className="toast" role="status">{toast}</div>}
     </div>
   )

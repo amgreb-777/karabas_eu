@@ -87,7 +87,7 @@ Deno.serve(async req => {
   const from = new Date(Date.parse(today) - RECENT_DAYS * 86_400_000).toISOString().slice(0, 10)
   const { data: rows, error } = await admin
     .from('launches')
-    .select('id, adset_id, spent_usd')
+    .select('id, row_no, source, event_name, city, event_date, adset_id, spent_usd')
     .gte('event_date', from)
     .not('adset_id', 'is', null)
     .neq('adset_id', '')
@@ -102,20 +102,25 @@ Deno.serve(async req => {
   }
 
   const now = new Date().toISOString()
-  let updated = 0
+  const snap = (r: (typeof rows)[number]) => ({ id: r.id, row_no: r.row_no, source: r.source, event_name: r.event_name, city: r.city, event_date: r.event_date })
+  const changes: (ReturnType<typeof snap> & { from: number | null; to: number })[] = []
   let total = 0
+  let before = 0
+  let noImpressions = 0
   for (const r of rows) {
     const id = r.adset_id!.trim()
     if (result.failed.some(f => f.id === id)) continue
     // Немає рядка в статистиці = показів ще не було; наявну ненульову суму не затираємо
     const v = result.spend.get(id)
     if (v === undefined && Number(r.spent_usd) > 0) continue
+    if (v === undefined) noImpressions++
     const spent = Math.round((v ?? 0) * 100) / 100
     total += spent
+    before += Number(r.spent_usd ?? 0)
     const patch: Record<string, unknown> = { spent_synced_at: now }
     if (Number(r.spent_usd) !== spent || r.spent_usd === null) {
       patch.spent_usd = spent
-      updated++
+      changes.push({ ...snap(r), from: r.spent_usd === null ? null : Number(r.spent_usd), to: spent })
     }
     const { error: upErr } = await admin.from('launches').update(patch).eq('id', r.id)
     if (upErr) return json({ error: upErr.message }, 500)
@@ -123,13 +128,31 @@ Deno.serve(async req => {
 
   if (ids.length && result.failed.length === ids.length)
     return json({ error: `Meta не повернула дані: ${result.failed[0].error}`, failed: result.failed }, 502)
-  // Журнал дій (сам запуск оновлення; окремі рядки, змінені сервісом, тригер не пише)
+
+  const round = (n: number) => Math.round(n * 100) / 100
+  changes.sort((a, b) => Math.abs(b.to - (b.from ?? 0)) - Math.abs(a.to - (a.from ?? 0)))
+  // Групи, яких Meta не віддала, — з подіями, до яких вони прив'язані
+  const failed = result.failed.map(f => ({ ...f, launches: rows.filter(r => r.adset_id!.trim() === f.id).map(snap) }))
+  const report = {
+    from,
+    checked: rows.length,
+    adsets: ids.length,
+    updated: changes.length,
+    no_impressions: noImpressions,
+    total: round(total),
+    delta: round(total - before),
+    changes,
+    failed,
+    synced_at: now,
+  }
+
+  // Журнал дій: міні-звіт оновлення (окремі рядки, змінені сервісом, тригер не пише)
   const { error: logErr } = await admin.from('activity_log').insert({
     user_id: caller.id,
     actor_email: me?.email ?? caller.email,
     action: 'spend.refresh',
-    details: { from, checked: rows.length, updated, failed: result.failed.length },
+    details: { ...report, failed: failed.length, changes: changes.slice(0, 200), failed_items: failed.slice(0, 50) },
   })
   if (logErr) console.error('activity_log', logErr.message)
-  return json({ from, checked: rows.length, adsets: ids.length, updated, total: Math.round(total * 100) / 100, failed: result.failed, synced_at: now })
+  return json(report)
 })

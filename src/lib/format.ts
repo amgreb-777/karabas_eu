@@ -63,6 +63,13 @@ export function fmtUsd(n: number | null | undefined): string {
   return '$' + nf2.format(n)
 }
 
+/** Сума в доларах завжди з центами: $518,40 (для звітів про зміни, де важлива точність). */
+const nfCents = new Intl.NumberFormat('uk-UA', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+export function fmtUsdCents(n: number | null | undefined): string {
+  if (n === null || n === undefined) return '—'
+  return '$' + nfCents.format(n)
+}
+
 export function campaignName(l: Partial<Launch>): string {
   return [l.campaign_type ?? '', l.city ?? '', fmtDate(l.event_date ?? null).replace('—', ''), l.event_name ?? ''].join(' / ')
 }
