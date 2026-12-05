@@ -5,6 +5,7 @@ import { daysUntil, fmtDate, fmtDateTime, fmtNum, fmtUsd, launchNo, monthKey, ne
 import type { LaunchesIntent } from './Launches'
 import { Icon } from '../components/Icon'
 import { BUDGET_CATEGORIES, budgetCategory } from '../lib/budget'
+import { useAccountSpend } from '../lib/accountSpend'
 
 function group(rows: Launch[], key: (l: Launch) => string | null, val: (l: Launch) => number = () => 1) {
   const m = new Map<string, number>()
@@ -82,18 +83,17 @@ export default function Dashboard({ rows: rawRows, loading, onOpenLaunches }: { 
   const scoped = useMemo(() => base.filter(r => !month || monthKey(r.start_date) === month), [base, month])
 
   const today = todayISO()
+  const acc = useAccountSpend()
   const kpi = useMemo(() => {
     const active = scoped.filter(r => r.status === 'в показе')
     const spent = scoped.reduce((s, r) => s + (r.spent_usd ?? 0), 0)
     const withSpent = scoped.filter(r => r.spent_usd != null).length
     const total = scoped.reduce((s, r) => s + (r.total_budget ?? 0), 0)
-    const dailyActive = active.reduce((s, r) => s + (r.daily_budget ?? 0), 0)
     const events = new Set(scoped.map(r => `${r.event_name}|${r.city}|${r.event_date}`)).size
     const cities = new Set(scoped.map(r => r.city).filter(c => c && c !== 'Україна')).size
     return {
       total: scoped.length,
       active: active.length,
-      dailyActive,
       spent,
       withSpent,
       totalBudget: total,
@@ -291,7 +291,23 @@ export default function Dashboard({ rows: rawRows, loading, onOpenLaunches }: { 
 
       <section className="kpis">
         <Kpi label="Запусків" value={fmtNum(kpi.total)} sub={`${fmtNum(kpi.events)} подій · ${fmtNum(kpi.cities)} міст`} />
-        <Kpi label="Зараз у показі" value={fmtNum(kpi.active)} sub={`${fmtUsd(kpi.dailyActive)} / добу`} accent />
+        <div className="kpi card accent">
+          <span className="kpi-label">Зараз у показі</span>
+          <span className="kpi-value">{fmtNum(kpi.active)}</span>
+          {acc.rows ? (
+            <div className="kpi-acc" title={acc.error ? `Не вдалося оновити: ${acc.error}` : 'Фактичні витрати за вчора з кабінетів Meta (без урахування фільтрів)'}>
+              <span className="kpi-acc-total">Вчора {fmtDate(acc.day, true)}: <b>{fmtUsd(acc.total)}</b></span>
+              {acc.rows.map((r, i) => (
+                <span key={r.account_id} className="kpi-acc-row">
+                  <span>Кабінет {i + 1}{r.account_name && <span className="kpi-acc-name"> · {r.account_name}</span>}</span>
+                  <b>{fmtUsd(Number(r.spend))}</b>
+                </span>
+              ))}
+            </div>
+          ) : (
+            <span className="kpi-sub">{acc.error ? 'Витрати за вчора недоступні' : 'Витрати за вчора…'}</span>
+          )}
+        </div>
         <Kpi label="Витрачено (Meta)" value={fmtUsd(Math.round(kpi.spent))} sub={`дані по ${fmtNum(kpi.withSpent)} групах`} />
         <Kpi label="Загальні бюджети" value={fmtUsd(kpi.totalBudget)} sub="сума поля «загальний бюджет»" />
       </section>

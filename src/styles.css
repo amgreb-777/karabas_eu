@@ -244,6 +244,12 @@ input[type='checkbox'] { width: 18px; height: 18px; accent-color: var(--accent);
 .kpi-sub { font-size: 12px; color: var(--text-3); }
 .kpi.accent { border-color: color-mix(in srgb, var(--good) 40%, var(--border)); }
 .kpi.accent .kpi-value { color: var(--good); }
+.kpi-acc { display: flex; flex-direction: column; gap: 2px; font-size: 12px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.kpi-acc b { color: var(--text-2); font-weight: 600; }
+.kpi-acc-total { color: var(--text-2); }
+.kpi-acc-total b { color: var(--text); }
+.kpi-acc-row { display: flex; justify-content: space-between; gap: 8px; min-width: 0; }
+.kpi-acc-row > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .meter { display: flex; flex-direction: column; gap: 4px; }
 .meter-track { height: 6px; border-radius: 99px; background: var(--surface-2); overflow: hidden; margin: 6px 0 2px; }
@@ -473,6 +479,7 @@ legend { font-weight: 650; font-size: 13px; text-transform: uppercase; letter-sp
   .page-head p { font-size: 13px; }
   .card { padding: 14px; border-radius: 12px; }
   .kpis { grid-template-columns: 1fr 1fr; gap: 10px; }
+  .kpi-acc-name { display: none; }
   .kpi { padding: 12px; }
   .kpi-value { font-size: 22px; }
   .grid-3 { grid-template-columns: 1fr; }
