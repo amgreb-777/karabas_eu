@@ -169,9 +169,13 @@ export function StackedColumnChart({
   onSelect,
   ariaLabel,
   emptyText = 'Немає даних за цей період',
+  legend = true,
+  tickFormat,
 }: {
   data: StackDatum[]
   series: StackSeries[]
+  legend?: boolean // false — для дрібних графіків під спільною легендою
+  tickFormat?: (n: number) => string // підписи осі Y (за замовчуванням — format, тисячі як «k»)
   height?: number
   format?: (n: number) => string
   highlightKey?: string | null
@@ -183,7 +187,7 @@ export function StackedColumnChart({
   const [hover, setHover] = useState<number | null>(null)
   const totals = data.map(d => series.reduce((s, sr) => s + (d.values[sr.key] ?? 0), 0))
   const max0 = niceMax(Math.max(0, ...totals))
-  const tickFmt = (v: number) => (max0 >= 10000 && v > 0 ? format(v / 1000) + 'k' : format(v))
+  const tickFmt = tickFormat ?? ((v: number) => (max0 >= 10000 && v > 0 ? format(v / 1000) + 'k' : format(v)))
   const longest = Math.max(...[0, 0.25, 0.5, 0.75, 1].map(t => tickFmt(t * max0).length))
   const pad = { top: 16, right: 8, bottom: 28, left: 14 + longest * 6.6 }
   const iw = width - pad.left - pad.right
@@ -200,7 +204,7 @@ export function StackedColumnChart({
 
   return (
     <>
-      {used.length > 0 && (
+      {legend && used.length > 0 && (
         <ul className="chart-legend">
           {used.map(sr => <li key={sr.key}><i style={{ background: sr.color }} />{sr.label}</li>)}
         </ul>

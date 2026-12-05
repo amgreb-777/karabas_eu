@@ -19,6 +19,8 @@
   --cat-karabas: #00b894;
   --cat-image: #f2a600;
   --cat-other: #8a877f;
+  --acc-1: #257de0; /* кабінет 1 (Karabas) — слот 1 палітри */
+  --acc-2: #f47230; /* кабінет 2 (AdsKarabas) — слот 2 */
   --grid: #ecebe6;
   --axis: #cfcbc2;
   --good: #0a7d1e;
@@ -58,6 +60,8 @@
     --cat-karabas: #00a888;
     --cat-image: #d28e05;
     --cat-other: #85837d;
+    --acc-1: #338ced;
+    --acc-2: #e76624;
     --grid: #262626;
     --axis: #3d3d3d;
     --good: #3ccf55;
@@ -93,6 +97,8 @@
   --cat-karabas: #00a888;
   --cat-image: #d28e05;
   --cat-other: #85837d;
+  --acc-1: #338ced;
+  --acc-2: #e76624;
   --grid: #262626;
   --axis: #3d3d3d;
   --good: #3ccf55;
@@ -237,7 +243,7 @@ input[type='checkbox'] { width: 18px; height: 18px; accent-color: var(--accent);
 .chip { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 10px 0 12px; border-radius: 99px;
   border: 1px solid var(--series-1); background: var(--series-1-soft); cursor: pointer; font-weight: 550; }
 
-.kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.kpis { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
 .kpi { display: flex; flex-direction: column; gap: 4px; padding: 16px; min-width: 0; }
 .kpi-label { font-size: 12.5px; color: var(--text-2); font-weight: 550; }
 .kpi-value { font-size: 28px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.15; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -461,6 +467,7 @@ legend { font-weight: 650; font-size: 13px; text-transform: uppercase; letter-sp
 /* ---------- responsive ---------- */
 @media (max-width: 1180px) {
   .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .kpis > :last-child:nth-child(odd) { grid-column: 1 / -1; }
   .grid-3 { grid-template-columns: 1fr 1fr; }
   .grid-3 > :last-child { grid-column: span 2; }
 }
@@ -809,4 +816,23 @@ a.no-link:hover { border-bottom-style: solid; }
   .lc-dl { grid-template-columns: 1fr; gap: 2px; }
   .lc-dl dd { margin-bottom: 8px; }
   .lc-actions .btn { flex: 1 1 auto; }
+}
+
+/* Витрати по днях */
+.ds-head { align-items: center; }
+.ds-month { display: inline-flex; align-items: center; gap: 6px; }
+.ds-month select { height: 32px; font-size: 13px; min-width: 150px; }
+.ds-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-bottom: 12px; }
+.ds-stat { display: flex; flex-direction: column; gap: 2px; min-width: 0; padding: 10px 12px; border-radius: 10px; background: var(--surface-2); }
+.ds-stat-label { font-size: 12px; color: var(--text-2); font-weight: 550; }
+.ds-stat-value { font-size: 20px; font-weight: 700; letter-spacing: -0.01em; font-variant-numeric: tabular-nums; }
+.ds-stat-sub { font-size: 12px; color: var(--text-3); font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ds-sub { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-top: 12px; }
+.ds-sub h4 { margin: 0 0 4px; font-size: 13px; font-weight: 600; color: var(--text-2); }
+.ds-note { margin-top: 8px; }
+@media (max-width: 760px) {
+  .ds-stats { grid-template-columns: 1fr; gap: 8px; }
+  .ds-sub { grid-template-columns: 1fr; }
+  .ds-month { width: 100%; }
+  .ds-month select { flex: 1; min-width: 0; }
 }

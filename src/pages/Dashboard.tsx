@@ -6,6 +6,7 @@ import type { LaunchesIntent } from './Launches'
 import { Icon } from '../components/Icon'
 import { BUDGET_CATEGORIES, budgetCategory } from '../lib/budget'
 import { useAccountSpend } from '../lib/accountSpend'
+import DailySpend from '../components/DailySpend'
 
 function group(rows: Launch[], key: (l: Launch) => string | null, val: (l: Launch) => number = () => 1) {
   const m = new Map<string, number>()
@@ -88,7 +89,6 @@ export default function Dashboard({ rows: rawRows, loading, onOpenLaunches }: { 
     const active = scoped.filter(r => r.status === 'в показе')
     const spent = scoped.reduce((s, r) => s + (r.spent_usd ?? 0), 0)
     const withSpent = scoped.filter(r => r.spent_usd != null).length
-    const total = scoped.reduce((s, r) => s + (r.total_budget ?? 0), 0)
     const events = new Set(scoped.map(r => `${r.event_name}|${r.city}|${r.event_date}`)).size
     const cities = new Set(scoped.map(r => r.city).filter(c => c && c !== 'Україна')).size
     return {
@@ -96,7 +96,6 @@ export default function Dashboard({ rows: rawRows, loading, onOpenLaunches }: { 
       active: active.length,
       spent,
       withSpent,
-      totalBudget: total,
       events,
       cities,
     }
@@ -309,7 +308,6 @@ export default function Dashboard({ rows: rawRows, loading, onOpenLaunches }: { 
           )}
         </div>
         <Kpi label="Витрачено (Meta)" value={fmtUsd(Math.round(kpi.spent))} sub={`дані по ${fmtNum(kpi.withSpent)} групах`} />
-        <Kpi label="Загальні бюджети" value={fmtUsd(kpi.totalBudget)} sub="сума поля «загальний бюджет»" />
       </section>
 
       {(attention.overdue.length > 0 || attention.noReport.length > 0) && (
@@ -324,6 +322,9 @@ export default function Dashboard({ rows: rawRows, loading, onOpenLaunches }: { 
           <button className="btn small" onClick={() => onOpenLaunches()}>Відкрити таблицю запусків <Icon name="arrowRight" size={16} /></button>
         </section>
       )}
+
+      <h2 className="section-title">Витрати по днях</h2>
+      <DailySpend />
 
       <h2 className="section-title">Витрати Meta</h2>
 
