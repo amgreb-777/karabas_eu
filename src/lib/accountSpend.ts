@@ -14,8 +14,6 @@ export type AccountSpend = {
 
 /** Порядок кабінетів: 1 — Karabas, 2 — AdsKarabas. */
 export const ACCOUNT_ORDER = ['2561727168288', '1065768749678462']
-/** Перший місяць, за який Meta ще віддає статистику. */
-export const FIRST_SPEND_MONTH = '2023-10'
 
 /** Дата (YYYY-MM-DD) за київським часом із зсувом на days днів — як «день» у кабінетах Meta. */
 export function kyivDay(days = 0) {
@@ -63,25 +61,35 @@ export function useAccountSpend() {
   return { rows: sorted, total, day: sorted?.[0]?.day ?? null, error }
 }
 
-/** Витрати, покази й кліки за посиланням по днях місяця (YYYY-MM) по кабінетах Meta. */
-export function useDailySpend(month: string) {
-  const [state, setState] = useState<{ month: string; rows: AccountSpend[] | null; loading: boolean; error: string | null }>({ month, rows: null, loading: true, error: null })
+/** Межі періоду: місяць «YYYY-MM» або рік «YYYY» → [перший день, перший день наступного). */
+export function periodBounds(period: string): [string, string] {
+  if (/^\d{4}$/.test(period)) return [`${period}-01-01`, `${Number(period) + 1}-01-01`]
+  return [`${period}-01`, nextMonth(period)]
+}
+
+/** Витрати, покази й кліки за посиланням по днях за місяць («YYYY-MM») або рік («YYYY») по кабінетах Meta.
+ *  period = null — нічого не завантажувати (порівняння вимкнене). */
+export function useDailySpend(period: string | null) {
+  type S = { period: string | null; rows: AccountSpend[] | null; loading: boolean; error: string | null }
+  const [state, setState] = useState<S>({ period, rows: null, loading: !!period, error: null })
 
   useEffect(() => {
     let alive = true
-    setState({ month, rows: null, loading: true, error: null })
+    setState({ period, rows: null, loading: !!period, error: null })
+    if (!period) return
     ;(async () => {
-      const { data: saved } = await supabase.from('account_spend').select('*').gte('day', `${month}-01`).lt('day', nextMonth(month)).order('day')
+      const [from, to] = periodBounds(period)
+      const { data: saved } = await supabase.from('account_spend').select('*').gte('day', from).lt('day', to).order('day').limit(2000)
       if (alive && saved?.length) setState(s => ({ ...s, rows: saved as AccountSpend[] }))
       try {
-        const fresh = await invoke({ month })
-        if (alive) setState({ month, rows: fresh, loading: false, error: null })
+        const fresh = await invoke(period.length === 4 ? { year: period } : { month: period })
+        if (alive) setState({ period, rows: fresh, loading: false, error: null })
       } catch (e) {
         if (alive) setState(s => ({ ...s, loading: false, error: (e as Error).message }))
       }
     })()
     return () => { alive = false }
-  }, [month])
+  }, [period])
 
-  return state.month === month ? state : { month, rows: null, loading: true, error: null }
+  return state.period === period ? state : { period, rows: null, loading: !!period, error: null }
 }

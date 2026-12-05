@@ -323,7 +323,7 @@ export default function Dashboard({ rows: rawRows, loading, onOpenLaunches }: { 
         </section>
       )}
 
-      <h2 className="section-title">Витрати по днях</h2>
+      <h2 className="section-title">Динаміка витрат</h2>
       <DailySpend />
 
       <h2 className="section-title">Витрати Meta</h2>
