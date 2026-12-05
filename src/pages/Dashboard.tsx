@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import type { Launch } from '../types'
-import { BarList, ColumnChart, Meter, StackedColumnChart, type Datum, type StackDatum } from '../components/Charts'
+import { BarList, Meter, StackedColumnChart, type Datum, type StackDatum } from '../components/Charts'
 import { daysUntil, fmtDate, fmtDateTime, fmtNum, fmtUsd, launchNo, monthKey, needsReport, monthLabel, TEATR_SOURCE, todayISO } from '../lib/format'
 import type { LaunchesIntent } from './Launches'
 import { Icon } from '../components/Icon'
@@ -67,7 +67,8 @@ export default function Dashboard({ rows: rawRows, loading, onOpenLaunches }: { 
   const lastSync = useMemo(() => rawRows.reduce<string | null>((m, r) => (r.spent_synced_at && (!m || r.spent_synced_at > m) ? r.spent_synced_at : m), null), [rawRows])
 
   const types = useMemo(() => [...new Set(rows.map(r => r.campaign_type).filter(Boolean) as string[])].sort(), [rows])
-  const months = useMemo(() => [...new Set(rows.map(r => monthKey(r.event_date)).filter(Boolean) as string[])].sort(), [rows])
+  // Місяць — за датою старту РК (місяць запуску)
+  const months = useMemo(() => [...new Set(rows.map(r => monthKey(r.start_date)).filter(Boolean) as string[])].sort(), [rows])
 
   // Збережений фільтр, якого вже немає в даних (інший рік, перейменований тип), не повинен «зависати»
   useEffect(() => {
@@ -78,7 +79,7 @@ export default function Dashboard({ rows: rawRows, loading, onOpenLaunches }: { 
   }, [allRows.length, months, types, month, type, years, yearSel])
 
   const base = useMemo(() => rows.filter(r => (!type || r.campaign_type === type) && (!city || r.city === city)), [rows, type, city])
-  const scoped = useMemo(() => base.filter(r => !month || monthKey(r.event_date) === month), [base, month])
+  const scoped = useMemo(() => base.filter(r => !month || monthKey(r.start_date) === month), [base, month])
 
   const today = todayISO()
   const kpi = useMemo(() => {
@@ -106,9 +107,23 @@ export default function Dashboard({ rows: rawRows, loading, onOpenLaunches }: { 
     }
   }, [scoped, today])
 
-  const byMonth: Datum[] = useMemo(() => {
-    const m = group(base, r => monthKey(r.event_date))
-    return months.map(k => ({ key: k, label: monthLabel(k), hint: monthLabel(k, true), value: m.get(k) ?? 0 }))
+  // Кількість запусків за місяцем старту РК з розбивкою за категоріями бюджету
+  const launchesByMonth = useMemo(() => {
+    const m = new Map<string, Record<string, number>>()
+    for (const r of base) {
+      const k = monthKey(r.start_date)
+      if (!k) continue
+      const v = m.get(k) ?? {}
+      const c = budgetCategory(r.campaign_type)
+      v[c] = (v[c] ?? 0) + 1
+      m.set(k, v)
+    }
+    const data: StackDatum[] = months.map(k => {
+      const v = m.get(k) ?? {}
+      return { key: k, label: monthLabel(k), hint: monthLabel(k, true), values: v, total: Object.values(v).reduce((a, n) => a + n, 0) }
+    })
+    const series = BUDGET_CATEGORIES.filter(c => c.key !== 'other' || data.some(d => d.values.other))
+    return { data, series }
   }, [base, months])
 
   // Витрати по роках таблиці — з урахуванням фільтрів типу РК і міста, але по всіх роках
@@ -125,11 +140,11 @@ export default function Dashboard({ rows: rawRows, loading, onOpenLaunches }: { 
     return { items, sum: items.reduce((s, i) => s + i.spent, 0), max: Math.max(1, ...items.map(i => i.spent)) }
   }, [allRows, type, city])
 
-  // Витрати за категоріями бюджету по місяцях події (стовпчики з накопиченням)
+  // Витрати за категоріями бюджету по місяцях старту РК (стовпчики з накопиченням)
   const budgetByMonth = useMemo(() => {
     const m = new Map<string, Record<string, number>>()
     for (const r of base) {
-      const k = monthKey(r.event_date)
+      const k = monthKey(r.start_date)
       if (!k || r.spent_usd == null) continue
       const v = m.get(k) ?? {}
       const c = budgetCategory(r.campaign_type)
@@ -145,13 +160,13 @@ export default function Dashboard({ rows: rawRows, loading, onOpenLaunches }: { 
   }, [base, months])
 
   const topCities: Datum[] = useMemo(() => {
-    const m = group(rows.filter(r => (!type || r.campaign_type === type) && (!month || monthKey(r.event_date) === month)), r => r.city)
+    const m = group(rows.filter(r => (!type || r.campaign_type === type) && (!month || monthKey(r.start_date) === month)), r => r.city)
     return [...m.entries()].sort((a, b) => b[1] - a[1]).slice(0, 10).map(([k, v]) => ({ key: k, label: k, value: v }))
   }, [rows, type, month])
 
   // Витрати Meta по містах (фільтр міста не застосовуємо, щоб обране місто підсвічувалось серед інших)
   const spentByCity = useMemo(() => {
-    const list = rows.filter(r => r.spent_usd != null && (!type || r.campaign_type === type) && (!month || monthKey(r.event_date) === month))
+    const list = rows.filter(r => r.spent_usd != null && (!type || r.campaign_type === type) && (!month || monthKey(r.start_date) === month))
     const sum = group(list, r => r.city, r => r.spent_usd ?? 0)
     const cnt = group(list, r => r.city)
     const all = [...sum.entries()].filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1])
@@ -241,9 +256,9 @@ export default function Dashboard({ rows: rawRows, loading, onOpenLaunches }: { 
         </div>
         <label className="select-wrap">
           <Icon name="calendar" size={16} />
-          <select value={month} onChange={e => setMonth(e.target.value)} aria-label="Місяць події">
-            <option value="">Усі місяці</option>
-            {months.map(m => <option key={m} value={m}>{monthLabel(m, true)}</option>)}
+          <select value={month} onChange={e => setMonth(e.target.value)} aria-label="Місяць запуску">
+            <option value="">Усі місяці запуску</option>
+            {months.map(m => <option key={m} value={m}>Запуск: {monthLabel(m, true).toLowerCase()}</option>)}
           </select>
         </label>
         <label className="select-wrap">
@@ -363,14 +378,14 @@ export default function Dashboard({ rows: rawRows, loading, onOpenLaunches }: { 
       <section className="card">
         <div className="card-head">
           <h3>Категорії бюджету по місяцях, $</h3>
-          <span className="muted small">за місяцем події</span>
+          <span className="muted small">за місяцем старту РК</span>
         </div>
         <StackedColumnChart
           data={budgetByMonth.data}
           series={budgetByMonth.series}
           height={260}
           emptyText="Немає даних про витрати Meta за цей період"
-          ariaLabel="Витрати Meta в доларах за місяцем події з розбивкою за категоріями бюджету"
+          ariaLabel="Витрати Meta в доларах за місяцем старту реклами з розбивкою за категоріями бюджету"
           format={n => '$' + fmtNum(n)}
           highlightKey={month || null}
           onSelect={k => setMonth(month === k ? '' : k)}
@@ -397,10 +412,19 @@ export default function Dashboard({ rows: rawRows, loading, onOpenLaunches }: { 
 
       <section className="card">
         <div className="card-head">
-          <h3>За місяцем події</h3>
-          <span className="muted small">кількість запусків</span>
+          <h3>За місяцем запуску</h3>
+          <span className="muted small">кількість запусків за датою старту РК</span>
         </div>
-        <ColumnChart data={byMonth} ariaLabel="Кількість запусків за місяцем події" highlightKey={month || null} onSelect={k => setMonth(month === k ? '' : k)} />
+        <StackedColumnChart
+          data={launchesByMonth.data}
+          series={launchesByMonth.series}
+          height={260}
+          emptyText="Немає запусків за цей період"
+          ariaLabel="Кількість запусків за місяцем старту реклами з розбивкою за категоріями бюджету"
+          format={n => fmtNum(n)}
+          highlightKey={month || null}
+          onSelect={k => setMonth(month === k ? '' : k)}
+        />
       </section>
 
       <section className="grid-3">
