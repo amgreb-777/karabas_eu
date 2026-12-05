@@ -151,20 +151,32 @@ Deno.serve(async req => {
     return out
   }
 
+  // Meta шукає і в прихованому тексті (написи на картинках, субтитри відео), тож у видачу потрапляє
+  // реклама, де нашої події немає. Лишаємо тільки оголошення, у тексті чи назві сторінки яких є
+  // кожне змістовне слово запиту (за основою слова, щоб «відьма» знаходило й «відьми»).
+  const norm = (t: string) => t.toLowerCase().replace(/[`'ʼ’]/g, '’').replace(/ё/g, 'е')
+  const stems = norm(query).split(/[^\p{L}\p{N}’-]+/u)
+    .filter(w => w.length > 2 && !GENERIC.test(w))
+    .map(w => (w.length > 5 ? w.slice(0, w.length - 2) : w))
+  // Усі слова мають бути в одному тексті (разом з назвою сторінки), а не розкидані по різних варіантах
+  const relevant = (a: AdRow) =>
+    [...(a.ad_creative_bodies ?? []), ...(a.ad_creative_link_titles ?? []),
+      ...(a.ad_creative_link_captions ?? []), ...(a.ad_creative_link_descriptions ?? [])]
+      .some(t => { const hay = norm(`${a.page_name ?? ''} ${t ?? ''}`); return stems.every(w => hay.includes(w)) })
+
+  // Збіг назви ще не означає подію (напр., бомбер «Конотопська відьма»): потрібна ознака заходу/квитків
+  const EVENT_RE = /квит|білет|билет|ticket|вистав|спектакл|концерт|concert|театр|theat|сцен[іиау]|гастрол|турне|афіш|шоу|show|стендап|stand-?up|фестив|festiv|прем[’']?єр|прем[’']?ьер|філармон|filarmon|оркестр|orchestr|свічках|candlelight|бронюй/i
+  const isEvent = (a: AdRow) => EVENT_RE.test([a.page_name, ...(a.ad_creative_bodies ?? []), ...(a.ad_creative_link_titles ?? []),
+    ...(a.ad_creative_link_captions ?? []), ...(a.ad_creative_link_descriptions ?? [])].join(' '))
+
   let ads: AdRow[] = []
   let exact = true
   try {
-    // Спершу точна фраза (менше випадкових збігів), якщо нічого — усі слова в будь-якому порядку
-    ads = await fetchAll('KEYWORD_EXACT_PHRASE')
+    // Спершу точна фраза, якщо нічого — усі слова в будь-якому порядку
+    ads = (await fetchAll('KEYWORD_EXACT_PHRASE')).filter(a => relevant(a) && isEvent(a))
     if (!ads.some(a => !isOwn(a.page_id ?? '', a.page_name ?? ''))) {
       exact = false
-      // Пошук «усі слова» дає багато випадкових збігів: лишаємо тільки ті, де є кожне змістовне слово запиту
-      const words = query.toLowerCase().split(/[\s,.!?«»"“”()]+/).filter(w => w.length > 2 && !GENERIC.test(w))
-      ads = (await fetchAll('KEYWORD_UNORDERED')).filter(a => {
-        const hay = [a.page_name, ...(a.ad_creative_bodies ?? []), ...(a.ad_creative_link_titles ?? []),
-          ...(a.ad_creative_link_captions ?? []), ...(a.ad_creative_link_descriptions ?? [])].join(' ').toLowerCase()
-        return words.every(w => hay.includes(w))
-      })
+      ads = (await fetchAll('KEYWORD_UNORDERED')).filter(a => relevant(a) && isEvent(a))
     }
   } catch (e) {
     const msg = (e as Error).message
@@ -173,11 +185,15 @@ Deno.serve(async req => {
   }
 
   const dre = launch.event_date ? dateRe(launch.event_date) : null
-  const stems = cityStems(launch.city)
+  const cityS = cityStems(launch.city)
   const others = ads.filter(a => !isOwn(a.page_id ?? '', a.page_name ?? ''))
   const rows = others
     .map(a => {
-      const title = a.ad_creative_link_titles?.find(Boolean) ?? null
+      // У динамічних креативах кілька варіантів тексту — показуємо той, де згадано подію
+      const score = (t: string) => stems.filter(w => norm(t).includes(w)).length
+      const hit = (list?: string[]) =>
+        (list ?? []).filter(Boolean).reduce<string | null>((best, t) => (best === null || score(t) > score(best) ? t : best), null)
+      const title = hit(a.ad_creative_link_titles)
       const text = [
         ...(a.ad_creative_bodies ?? []), ...(a.ad_creative_link_titles ?? []),
         ...(a.ad_creative_link_captions ?? []), ...(a.ad_creative_link_descriptions ?? []),
@@ -189,14 +205,14 @@ Deno.serve(async req => {
         page_id: a.page_id ?? null,
         page_name: a.page_name ?? null,
         title,
-        body: (a.ad_creative_bodies?.find(Boolean) ?? '').slice(0, 1500) || null,
+        body: (hit(a.ad_creative_bodies) ?? '').slice(0, 1500) || null,
         start_time: a.ad_delivery_start_time ?? null,
         stop_time: a.ad_delivery_stop_time ?? null,
         // ad_snapshot_url з API містить токен доступу — зберігаємо лише публічне посилання бібліотеки
         snapshot_url: `https://www.facebook.com/ads/library/?id=${a.id}`,
         platforms: a.publisher_platforms ?? null,
         date_match: !!dre && dre.test(text),
-        city_match: stems.some(s => low.includes(s)),
+        city_match: cityS.some(s => low.includes(s)),
       }
     })
     // Спершу оголошення, що згадують дату концерту, далі — місто, далі решта
