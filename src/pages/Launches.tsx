@@ -8,6 +8,7 @@ import ReportButton from '../components/ReportButton'
 import type { ReportsApi } from '../lib/useReports'
 import { logActivity, type SpendReport } from '../lib/activity'
 import SpendReportDialog from '../components/SpendReport'
+import { cardHref, hasCard } from '../lib/launchCard'
 
 type SortKey = 'row_no' | 'event_date' | 'start_date' | 'city' | 'event_name' | 'campaign_type' | 'daily_budget' | 'total_budget' | 'spent_usd' | 'status'
 type Period = 'all' | 'upcoming' | 'past'
@@ -71,12 +72,12 @@ export default function Launches({ rows: allRows, loading, canEdit, update, crea
   const [showFilters, setShowFilters] = useState(false)
 
   // Відкрити запуск, обраний на дашборді, щойно він є в даних
-  const opened = useRef(false)
+  const opened = useRef<LaunchesIntent | null>(null)
   useEffect(() => {
-    if (opened.current || !intent?.openId) return
+    if (opened.current === intent || !intent?.openId) return
     const r = rows.find(x => x.id === intent.openId)
     if (r) {
-      opened.current = true
+      opened.current = intent
       setEditing(r)
     }
   }, [rows, intent])
@@ -373,7 +374,11 @@ export default function Launches({ rows: allRows, loading, canEdit, update, crea
               const d = daysUntil(r.event_date)
               return (
                 <tr key={r.id} onClick={() => setEditing(r)} className={r.status === 'в показе' ? 'is-active' : ''}>
-                  <td className="c-no muted">{launchNo(r)}</td>
+                  <td className="c-no muted">
+                    {hasCard(r)
+                      ? <a className="no-link" href={cardHref(r.id)} onClick={e => e.stopPropagation()} title="Відкрити картку запуску">{launchNo(r)}</a>
+                      : launchNo(r)}
+                  </td>
                   <td><span className="type-tag" title={r.campaign_type ?? ''}>{r.campaign_type ?? '—'}</span></td>
                   <td className="nowrap">{fmtDate(r.start_date, true)}</td>
                   <td className="nowrap">
@@ -420,7 +425,11 @@ export default function Launches({ rows: allRows, loading, canEdit, update, crea
           return (
             <li key={r.id} className={'lcard card' + (r.status === 'в показе' ? ' is-active' : '')} onClick={() => setEditing(r)}>
               <div className="lcard-top">
-                <span className="muted small">№{launchNo(r)} · {r.campaign_type}</span>
+                <span className="muted small">
+                  {hasCard(r)
+                    ? <a className="no-link" href={cardHref(r.id)} onClick={e => e.stopPropagation()}>№{launchNo(r)}</a>
+                    : <>№{launchNo(r)}</>} · {r.campaign_type}
+                </span>
                 <span onClick={e => e.stopPropagation()}>
                   <StatusPill status={r.status} disabled={!canEdit} onClick={() => quick(r, { status: r.status === 'в показе' ? 'стоп' : 'в показе' })} />
                 </span>

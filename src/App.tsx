@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { Session } from '@supabase/supabase-js'
 import { supabase } from './supabase'
 import type { Role } from './types'
@@ -7,6 +7,7 @@ import { useReports } from './lib/useReports'
 import Login from './pages/Login'
 import Dashboard from './pages/Dashboard'
 import Launches, { type LaunchesIntent } from './pages/Launches'
+import LaunchCard from './pages/LaunchCard'
 import Team from './pages/Team'
 import Activity from './pages/Activity'
 import { logSessionStart } from './lib/activity'
@@ -26,7 +27,13 @@ const OWNER_TABS: Tab[] = ['activity']
 
 function readTab(): Tab {
   const h = window.location.hash.replace('#', '')
+  if (readCard() !== null) return 'launches'
   return (TABS.find(t => t.id === h)?.id ?? 'dashboard') as Tab
+}
+/** Картка запуску: #launch/123 */
+function readCard(): number | null {
+  const m = window.location.hash.match(/^#launch\/(\d+)$/)
+  return m ? Number(m[1]) : null
 }
 
 export default function App() {
@@ -34,6 +41,8 @@ export default function App() {
   const [ready, setReady] = useState(false)
   const [role, setRole] = useState<Role | null | undefined>(undefined)
   const [tab, setTab] = useState<Tab>(readTab)
+  const [cardId, setCardId] = useState<number | null>(readCard)
+  const cardFromList = useRef(false)
   const [changingPw, setChangingPw] = useState(false)
   const [intent, setIntent] = useState<LaunchesIntent | null>(null)
   const [activityUser, setActivityUser] = useState<string>('')
@@ -45,7 +54,21 @@ export default function App() {
       setReady(true)
     })
     const { data: sub } = supabase.auth.onAuthStateChange((_e, s) => setSession(s))
-    const onHash = () => setTab(readTab())
+    // Прокрутка списку запусків, щоб повернутися на те ж місце після картки
+    let listScroll = 0
+    const onHash = () => {
+      const card = readCard()
+      setTab(readTab())
+      setCardId(prev => {
+        if (card !== null && prev === null) {
+          listScroll = window.scrollY
+          cardFromList.current = true
+        }
+        if (card === null && prev !== null) requestAnimationFrame(() => window.scrollTo({ top: listScroll }))
+        else if (card !== null && card !== prev) window.scrollTo({ top: 0 })
+        return card
+      })
+    }
     window.addEventListener('hashchange', onHash)
     return () => {
       sub.subscription.unsubscribe()
@@ -87,11 +110,13 @@ export default function App() {
 
   const go = (t: Tab, i: LaunchesIntent | null = null) => {
     setIntent(i)
+    setCardId(null)
     window.location.hash = t
     setTab(t)
     window.scrollTo({ top: 0 })
   }
   const email = session.user.email ?? ''
+  const canEdit = role === 'owner' || role === 'editor'
   const tabs = TABS.filter(t => !OWNER_TABS.includes(t.id) || role === 'owner')
   const current: Tab = tabs.some(t => t.id === tab) ? tab : 'dashboard'
 
@@ -137,7 +162,27 @@ export default function App() {
         ) : current === 'dashboard' ? (
           <Dashboard rows={data.rows} loading={data.loading} onOpenLaunches={i => go('launches', i ?? null)} />
         ) : current === 'launches' ? (
-          <Launches {...data} reports={reports} intent={intent} canEdit={role === 'owner' || role === 'editor'} />
+          <>
+            {cardId !== null && (
+              <LaunchCard
+                key={cardId}
+                launch={data.rows.find(r => r.id === cardId)}
+                loading={data.loading}
+                reports={reports}
+                canEdit={canEdit}
+                onBack={() => {
+                  // Повернення назад зберігає фільтри й прокрутку списку
+                  if (cardFromList.current) history.back()
+                  else window.location.hash = 'launches'
+                }}
+                onEdit={id => { setIntent({ openId: id }); window.location.hash = 'launches' }}
+              />
+            )}
+            {/* Список лишається змонтованим під карткою, щоб не губити фільтри */}
+            <div hidden={cardId !== null}>
+              <Launches {...data} reports={reports} intent={intent} canEdit={canEdit} />
+            </div>
+          </>
         ) : current === 'activity' ? (
           <Activity myId={session.user.id} user={activityUser} onUserChange={setActivityUser} onOpenLaunch={id => go('launches', { openId: id })} />
         ) : (
