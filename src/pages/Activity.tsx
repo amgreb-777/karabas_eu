@@ -3,9 +3,10 @@ import { supabase } from '../supabase'
 import type { Member } from '../types'
 import { roleLabel } from '../App'
 import { Icon } from '../components/Icon'
+import { fmtUsdCents } from '../lib/format'
 import {
-  ACTIONS, GROUPS, actionsOf, ago, describe, FIELD_LABELS, fmtValue, launchLabel,
-  type ActionGroup, type ActivityRow, type ActivitySummary,
+  ACTIONS, GROUPS, actionsOf, ago, describe, FIELD_LABELS, fmtValue, launchLabel, snapLabel,
+  type ActionGroup, type ActivityRow, type ActivitySummary, type SpendChange,
 } from '../lib/activity'
 
 type Period = 'today' | 'week' | 'month' | 'all'
@@ -193,7 +194,10 @@ export default function Activity({ myId, user, onUserChange, onOpenLaunch }: Pro
           const head = i === 0 || dayKey(rows[i - 1].at) !== dayKey(r.at)
           const target = launchLabel(r.details)
           const text = describe(r)
-          const changes = r.action === 'launch.update' ? Object.entries(r.details.changes ?? {}) : []
+          const changes = r.action === 'launch.update' && !Array.isArray(r.details.changes) ? Object.entries(r.details.changes ?? {}) : []
+          const spend = r.action === 'spend.refresh' && Array.isArray(r.details.changes) ? r.details.changes as SpendChange[] : []
+          const failedItems = r.action === 'spend.refresh' ? r.details.failed_items ?? [] : []
+          const expandable = changes.length > 0 || spend.length > 0 || failedItems.length > 0
           const isOpen = open.has(r.id)
           return (
             <Fragment key={r.id}>
@@ -208,12 +212,30 @@ export default function Activity({ myId, user, onUserChange, onOpenLaunch }: Pro
                       ? <button className="link-btn act-target" onClick={() => onOpenLaunch(r.launch_id!)}>{target}</button>
                       : <span className="act-target">{target}</span>
                   )}
-                  {text && (changes.length ? (
+                  {text && (expandable ? (
                     <button className="link-btn act-text" onClick={() => toggle(r.id)} aria-expanded={isOpen}>
                       {text} <span aria-hidden>{isOpen ? '▴' : '▾'}</span>
                     </button>
                   ) : <span className="act-text muted">{text}</span>)}
-                  {isOpen && (
+                  {isOpen && (spend.length > 0 || failedItems.length > 0) && (
+                    <dl className="act-changes">
+                      {spend.map(c => (
+                        <Fragment key={c.id}>
+                          <dt>
+                            {c.id ? <button className="link-btn" onClick={() => onOpenLaunch(c.id)}>{snapLabel(c)}</button> : snapLabel(c)}
+                          </dt>
+                          <dd><s>{c.from === null ? '—' : fmtUsdCents(c.from)}</s> → <span>{fmtUsdCents(c.to)}</span></dd>
+                        </Fragment>
+                      ))}
+                      {failedItems.map(f => (
+                        <Fragment key={f.id}>
+                          <dt>Не знайдено: ID {f.id}</dt>
+                          <dd>{f.launches.map(l => snapLabel(l)).join('; ') || '—'} <span className="muted">· {f.error}</span></dd>
+                        </Fragment>
+                      ))}
+                    </dl>
+                  )}
+                  {isOpen && changes.length > 0 && (
                     <dl className="act-changes">
                       {changes.map(([k, c]) => (
                         <Fragment key={k}>

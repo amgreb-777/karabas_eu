@@ -296,11 +296,11 @@ export default function Dashboard({ rows: rawRows, loading, onOpenLaunches }: { 
           <h3><Icon name="alert" /> Потребують уваги</h3>
           <div className="attention-grid">
             <AttentionItem tone="critical" count={attention.overdue.length} title="Подія минула, РК ще «в показі»" items={attention.overdue}
-              onOpen={id => onOpenLaunches({ openId: id })} onShowAll={() => onOpenLaunches({ year: '', status: 'в показе', period: 'past', flag: '' })} />
+              onOpen={id => onOpenLaunches({ openId: id })} onShowAll={() => onOpenLaunches({ status: 'в показе', period: 'past', flag: '' })} />
             <AttentionItem tone="warning" count={attention.notLaunched.length} title="Не відмічено «Запуск» для майбутніх подій" items={attention.notLaunched}
-              onOpen={id => onOpenLaunches({ openId: id })} onShowAll={() => onOpenLaunches({ year: '', status: 'в показе', period: 'upcoming', flag: 'not_launched' })} />
+              onOpen={id => onOpenLaunches({ openId: id })} onShowAll={() => onOpenLaunches({ status: 'в показе', period: 'upcoming', flag: 'not_launched' })} />
             <AttentionItem tone="serious" count={attention.noReport.length} title="Без звіту (події за останні 30 днів)" items={attention.noReport}
-              onOpen={id => onOpenLaunches({ openId: id })} onShowAll={() => onOpenLaunches({ year: '', status: '', period: 'past', flag: 'not_reported' })} />
+              onOpen={id => onOpenLaunches({ openId: id })} onShowAll={() => onOpenLaunches({ status: '', period: 'past', flag: 'not_reported' })} />
           </div>
           <button className="btn small" onClick={() => onOpenLaunches()}>Відкрити таблицю запусків <Icon name="arrowRight" size={16} /></button>
         </section>

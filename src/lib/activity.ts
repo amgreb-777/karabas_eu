@@ -44,9 +44,29 @@ export interface ActivityRow {
   details: ActivityDetails
 }
 
+export interface LaunchSnap { row_no: number; source: string; event_name: string | null; city: string | null; event_date: string | null }
+
+/** Зміна витрат по одній події під час оновлення з Meta. */
+export interface SpendChange extends LaunchSnap { id: number; from: number | null; to: number }
+export interface SpendFailure { id: string; error: string; launches: (LaunchSnap & { id: number })[] }
+
+/** Міні-звіт оновлення витрат (відповідь refresh-spend і запис у журналі). */
+export interface SpendReport {
+  from: string
+  checked: number
+  adsets: number
+  updated: number
+  no_impressions: number
+  total: number
+  delta: number
+  changes: SpendChange[]
+  failed: SpendFailure[]
+  synced_at: string
+}
+
 export interface ActivityDetails {
-  launch?: { row_no: number; source: string; event_name: string | null; city: string | null; event_date: string | null }
-  changes?: Record<string, { from: unknown; to: unknown }>
+  launch?: LaunchSnap
+  changes?: Record<string, { from: unknown; to: unknown }> | SpendChange[]
   file_name?: string
   email?: string
   role?: string
@@ -58,6 +78,9 @@ export interface ActivityDetails {
   checked?: number
   updated?: number
   failed?: number
+  total?: number
+  delta?: number
+  failed_items?: SpendFailure[]
   [k: string]: unknown
 }
 
@@ -150,8 +173,10 @@ export function fmtValue(field: string, v: unknown): string {
 }
 
 export function launchLabel(d: ActivityDetails): string | null {
-  const l = d.launch
-  if (!l) return null
+  return d.launch ? snapLabel(d.launch) : null
+}
+
+export function snapLabel(l: LaunchSnap): string {
   return [`№${launchNo(l)}`, l.event_name, l.city, l.event_date ? fmtDate(l.event_date) : null].filter(Boolean).join(' · ')
 }
 
@@ -171,7 +196,13 @@ export function describe(r: ActivityRow): string | null {
     case 'export.csv':
       return [d.rows !== undefined ? `${d.rows} рядк.` : null, d.file].filter(Boolean).join(' · ') || null
     case 'spend.refresh':
-      return d.checked !== undefined ? `перевірено ${d.checked}, змінено ${d.updated ?? 0}${d.failed ? `, помилок ${d.failed}` : ''}` : null
+      if (d.checked === undefined) return null
+      return [
+        `перевірено ${d.checked}`,
+        `змінено ${d.updated ?? 0}`,
+        d.delta ? `${d.delta > 0 ? '+' : '−'}${fmtUsd(Math.abs(d.delta))}` : null,
+        d.failed ? `не знайдено груп: ${d.failed}` : null,
+      ].filter(Boolean).join(', ')
     case 'member.create':
       return `${d.full_name ? d.full_name + ' · ' : ''}${d.email ?? ''} · ${roleName(d.role)}`
     case 'member.role':
