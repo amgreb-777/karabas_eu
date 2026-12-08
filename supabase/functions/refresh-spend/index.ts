@@ -226,7 +226,7 @@ Deno.serve(async req => {
   const from = new Date(Date.parse(today) - RECENT_DAYS * 86_400_000).toISOString().slice(0, 10)
   const { data: rows, error } = await admin
     .from('launches')
-    .select('id, row_no, source, event_name, city, event_date, adset_id, spent_usd, meta_status, first_impression_date, last_impression_date')
+    .select('id, row_no, source, event_name, city, event_date, adset_id, spent_usd, meta_status, first_impression_date, last_impression_date, adset_end')
     .gte('event_date', from)
     .not('adset_id', 'is', null)
     .neq('adset_id', '')
@@ -278,6 +278,13 @@ Deno.serve(async req => {
     if (st && st !== r.meta_status) {
       patch.meta_status = st
       statusChanges.push({ ...snap(r), from: r.meta_status, to: st })
+    }
+    // Планове завершення за розкладом групи (end_time); групи без дати завершення — null
+    const info = adsets.info.get(id)
+    if (info) {
+      const end = info.end_time ? new Date(info.end_time).toISOString() : null
+      const prevEnd = r.adset_end ? new Date(r.adset_end as string).toISOString() : null
+      if (end !== prevEnd) patch.adset_end = end
     }
     const d = days.get(id)
     if (d && (d.first !== r.first_impression_date || d.last !== r.last_impression_date)) {

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { supabase } from '../supabase'
 import type { Launch, LaunchDraft } from '../types'
+import { metaShort, showEnd } from '../lib/metaStatus'
 import { adsManagerUrl, daysUntil, download, fmtDate, fmtDateTime, fmtNum, fmtUsd, launchNo, monthKey, monthLabel, needsReport, TEATR_SOURCE, toCsv, todayISO } from '../lib/format'
 import { Icon } from '../components/Icon'
 import LaunchEditor from '../components/LaunchEditor'
@@ -12,6 +13,7 @@ import SyncReportDialog from '../components/SyncReport'
 import { cardHref, hasCard } from '../lib/launchCard'
 
 type SortKey = 'row_no' | 'event_date' | 'start_date' | 'city' | 'event_name' | 'campaign_type' | 'daily_budget' | 'total_budget' | 'spent_usd' | 'status'
+  | 'meta_status' | 'first_impression_date' | 'show_end'
 type Period = 'all' | 'upcoming' | 'past'
 
 /** Розділ «Запуски» показує лише таблицю цього року (попередні роки — на дашборді). */
@@ -141,9 +143,12 @@ export default function Launches({ rows: allRows, loading, canEdit, update, crea
       return true
     })
     const { key, dir } = sort
+    // Похідні значення для сортування: коротка мітка Meta і дата кінця показів (план або факт)
+    const val = (r: Launch): string | number | null =>
+      key === 'show_end' ? showEnd(r).date : key === 'meta_status' ? metaShort(r.meta_status)?.label ?? null : (r[key] as string | number | null)
     out.sort((a, b) => {
-      const av = a[key] as string | number | null
-      const bv = b[key] as string | number | null
+      const av = val(a)
+      const bv = val(b)
       if (av === bv) return (a.row_no - b.row_no) * dir
       if (av === null || av === undefined || av === '') return 1
       if (bv === null || bv === undefined || bv === '') return -1
@@ -256,6 +261,18 @@ export default function Launches({ rows: allRows, loading, canEdit, update, crea
         <span>{labelled ? 'Ads Manager' : 'Ads'}</span>
       </a>
     )
+  }
+
+  const metaCell = (r: Launch) => {
+    const m = metaShort(r.meta_status)
+    return m ? <span className={'meta-st ' + m.tone} title={r.meta_status ?? ''}>{m.label}</span> : <span className="muted">—</span>
+  }
+  const endCell = (r: Launch, short = true) => {
+    const e = showEnd(r)
+    if (e.plan) return e.date
+      ? <span className="end-plan" title="Планове завершення за розкладом групи в Meta">{fmtDate(e.date, short)}<span className="plan-tag">план</span></span>
+      : <span className="muted" title="Група показується, дати завершення в розкладі немає">без дати</span>
+    return e.date ? <span title="Останній день з показами">{fmtDate(e.date, short)}</span> : <span className="muted">—</span>
   }
 
   const activeFilters = [status, type, city, month, startMonth, hasRep, flag, src].filter(Boolean).length + (period !== 'all' ? 1 : 0)
@@ -394,6 +411,9 @@ export default function Launches({ rows: allRows, loading, canEdit, update, crea
               <Th k="event_name">Назва події</Th>
               <Th k="city">Місто</Th>
               <Th k="status">Статус</Th>
+              <Th k="meta_status" className="c-meta">Meta</Th>
+              <Th k="first_impression_date" className="th-wrap">Перший показ</Th>
+              <Th k="show_end" className="th-wrap">Кінець показів</Th>
               <Th k="daily_budget" className="num">Добовий</Th>
               <Th k="total_budget" className="num">Загальний</Th>
               <Th k="spent_usd" className="num">Витрачено</Th>
@@ -427,10 +447,13 @@ export default function Launches({ rows: allRows, loading, canEdit, update, crea
                       </a>
                     )}
                   </td>
-                  <td className="nowrap">{r.city}</td>
+                  <td className="c-city">{r.city}</td>
                   <td onClick={e => e.stopPropagation()}>
                     <StatusPill status={r.status} disabled={!canEdit} onClick={() => quick(r, { status: r.status === 'в показе' ? 'стоп' : 'в показе' })} />
                   </td>
+                  <td className="c-meta">{metaCell(r)}</td>
+                  <td className="nowrap">{fmtDate(r.first_impression_date, true)}</td>
+                  <td className="nowrap">{endCell(r)}</td>
                   <td className="num">{r.daily_budget != null ? fmtUsd(r.daily_budget) : r.budget_note ? <span className="muted" title={r.budget_note}>…</span> : '—'}</td>
                   <td className="num">{fmtUsd(r.total_budget)}</td>
                   <td className="num">{fmtUsd(r.spent_usd)}</td>
@@ -473,6 +496,12 @@ export default function Launches({ rows: allRows, loading, canEdit, update, crea
                 <span>{r.city}</span>
                 <span>{fmtDate(r.event_date)}{d !== null && d >= 0 && d <= 30 ? ` · ${d === 0 ? 'сьогодні' : d + ' дн'}` : ''}</span>
               </div>
+              {(r.meta_status || r.first_impression_date) && (
+                <div className="lcard-meta lcard-shows">
+                  {metaCell(r)}
+                  {r.first_impression_date && <span>покази {fmtDate(r.first_impression_date, true)} → {endCell(r)}</span>}
+                </div>
+              )}
               <div className="lcard-bottom">
                 <span className="money">
                   {r.daily_budget != null && <>{fmtUsd(r.daily_budget)}<small>/д</small></>}
@@ -530,7 +559,7 @@ export default function Launches({ rows: allRows, loading, canEdit, update, crea
             setEditing(null)
           }}
           onDuplicate={editing === 'new' ? undefined : () => {
-            const { id: _i, row_no: _r, year: _y, created_at: _c, updated_at: _u, adset_id: _a, ads_manager_url: _am, spent_usd: _s, spent_synced_at: _ss, first_impression_date: _f, last_impression_date: _l, meta_status: _m, meta_comment: _mc, meta_ad_link: _ml, ...rest } = editing
+            const { id: _i, row_no: _r, year: _y, created_at: _c, updated_at: _u, adset_id: _a, ads_manager_url: _am, spent_usd: _s, spent_synced_at: _ss, first_impression_date: _f, last_impression_date: _l, adset_end: _ae, meta_status: _m, meta_comment: _mc, meta_ad_link: _ml, ...rest } = editing
             setNewSeed({ ...rest, is_launched: false, is_reported: false, status: 'в показе', task_date: todayISO(), source: 'app' })
             setEditing('new')
           }}
