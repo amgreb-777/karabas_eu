@@ -31,11 +31,27 @@ export interface Launch {
   adset_end: string | null
   spent_usd: number | null
   spent_synced_at: string | null
+  /** Продаж білетів факт: «Разом, шт» зі звіту продажів Karabas (продано + у реалізації). */
+  tickets_sold: number | null
+  tickets_detail: TicketsDetail | null
+  tickets_synced_at: string | null
   meta_comment: string | null
   source: string
   year: number
   created_at: string
   updated_at: string
+}
+
+/** Рядки звіту продажів Karabas, прив’язані до запуску (заповнює sync-sales). */
+export interface TicketsDetail {
+  /** date — збіг за датою й містом; moved — подію перенесено, дата у звіті інша */
+  by: 'date' | 'moved'
+  report_date: string
+  sold: number
+  reserved: number
+  sum: number
+  currency: string
+  sessions: { title: string; session: string; date: string; time: string | null; city: string; organizer: string; sold: number; reserved: number; qty: number; sum: number }[]
 }
 
 export type LaunchDraft = Partial<Omit<Launch, 'id' | 'created_at' | 'updated_at'>>

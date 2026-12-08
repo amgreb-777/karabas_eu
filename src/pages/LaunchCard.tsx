@@ -170,6 +170,15 @@ export default function LaunchCard({ launch, loading, reports, canEdit, onBack, 
         <Kpi label="Витрачено" value={fmtUsdCents(spend)} sub={l.total_budget ? `з бюджету ${fmtUsd(l.total_budget)}` : l.daily_budget ? `${fmtUsd(l.daily_budget)} / день` : undefined} />
         <Kpi label="Кліки по посиланню" value={fmtNum(clicks)} sub={clicks && spend ? `${fmtUsdCents(spend / clicks)} за клік` : undefined} />
         <Kpi label="Конверсії (покупки)" value={fmtNum(purchases)} sub={purchases && spend ? `${fmtUsdCents(spend / purchases)} за покупку` : 'покупки на сайті з Meta'} accent={!!purchases} />
+        <Kpi
+          label="Продаж білетів факт"
+          value={l.tickets_sold != null ? fmtNum(l.tickets_sold) : '—'}
+          sub={l.tickets_sold == null ? 'події немає у звіті продажів'
+            : [l.tickets_detail?.sum ? `${fmtNum(Math.round(l.tickets_detail.sum))} грн` : null,
+               l.tickets_detail?.by === 'moved' ? `у звіті дата ${fmtDate(l.tickets_detail.report_date, true)}` : null,
+               l.tickets_synced_at ? `звіт на ${fmtDateTime(l.tickets_synced_at)}` : null].filter(Boolean).join(' · ')}
+          title={l.tickets_detail?.sessions.map(x => `${x.session}: ${fmtNum(x.qty)} шт (продано ${fmtNum(x.sold)}, у реалізації ${fmtNum(x.reserved)})`).join('\n')}
+        />
         <Kpi label="Покази" value={fmtNum(impressions)} sub={s?.reach ? `охоплення ${fmtNum(s.reach)}` : undefined} />
         <Kpi label="CTR по посиланню" value={clicks && impressions ? `${fmtNum((clicks / impressions) * 100, 2)}%` : '—'} sub={impressions && spend ? `CPM ${fmtUsdCents((spend / impressions) * 1000)}` : undefined} />
       </section>
@@ -297,9 +306,9 @@ export default function LaunchCard({ launch, loading, reports, canEdit, onBack, 
   )
 }
 
-function Kpi({ label, value, sub, accent }: { label: string; value: string; sub?: string; accent?: boolean }) {
+function Kpi({ label, value, sub, accent, title }: { label: string; value: string; sub?: string; accent?: boolean; title?: string }) {
   return (
-    <div className={'card kpi' + (accent ? ' accent' : '')}>
+    <div className={'card kpi' + (accent ? ' accent' : '')} title={title || undefined}>
       <span className="kpi-label">{label}</span>
       <span className="kpi-value">{value}</span>
       {sub && <span className="kpi-sub">{sub}</span>}
