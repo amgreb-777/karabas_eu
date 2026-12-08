@@ -6,6 +6,7 @@ import { adsManagerUrl, daysUntil, fmtDate, fmtDateTime, fmtNum, fmtUsd, fmtUsdC
 import { fillDays, useLaunchCard } from '../lib/launchCard'
 import { ColumnChart } from '../components/Charts'
 import { Icon } from '../components/Icon'
+import AdsetAds from '../components/AdsetAds'
 
 const WEEKDAY = new Intl.DateTimeFormat('uk-UA', { weekday: 'short', timeZone: 'UTC' })
 const weekday = (iso: string) => WEEKDAY.format(new Date(iso.slice(0, 10) + 'T00:00:00Z'))
@@ -93,6 +94,7 @@ export default function LaunchCard({ launch, loading, reports, canEdit, onBack, 
       const now = await card.setAdsetStatus(toggle)
       setToast(toggle === 'PAUSED' ? `Групу вимкнено · Meta: ${META_STATUS[now ?? ''] ?? now?.toLowerCase() ?? '—'}` : `Групу увімкнено · Meta: ${META_STATUS[now ?? ''] ?? now?.toLowerCase() ?? '—'}`)
       onChanged?.()
+      card.refreshAds()
     } catch (e) {
       setToast(`Не вдалося: ${(e as Error).message}`)
     } finally {
@@ -234,6 +236,8 @@ export default function LaunchCard({ launch, loading, reports, canEdit, onBack, 
           </>
         )}
       </section>
+
+      <AdsetAds data={card.ads} syncing={card.adsSyncing} error={card.adsErr} hasAdset={!!l.adset_id} onRefresh={card.refreshAds} />
 
       <div className="lc-grid">
         <section className="card lc-section">

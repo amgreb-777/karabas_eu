@@ -917,3 +917,48 @@ a.no-link:hover { border-bottom-style: solid; }
   .bw-table th, .bw-table td { padding-left: 14px; }
   .bw-usd { font-size: 14px; }
 }
+
+/* Картка події: оголошення в групі */
+.lc-ads h2 .muted { font-weight: 500; font-size: .8em; }
+.ad-settings { border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; }
+.ad-settings summary { cursor: pointer; font-weight: 600; }
+.ad-settings[open] summary { margin-bottom: 4px; }
+.ad-settings .link-btn { align-self: flex-start; }
+.ad-raw { margin: 0; max-height: 420px; overflow: auto; font-size: 12px; background: var(--surface-2); border-radius: 8px; padding: 10px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.ad-list { display: flex; flex-direction: column; gap: 12px; }
+.ad-card { display: grid; grid-template-columns: 260px minmax(0, 1fr); gap: 16px; border: 1px solid var(--border); border-radius: 12px; padding: 14px; }
+.ad-media { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.ad-media.empty { aspect-ratio: 1; align-items: center; justify-content: center; background: var(--surface-2); border-radius: 10px; color: var(--text-3); font-size: 13px; }
+.ad-main { position: relative; display: block; border-radius: 10px; overflow: hidden; background: var(--surface-2); aspect-ratio: 1; }
+.ad-main img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.ad-broken { display: flex; align-items: center; justify-content: center; height: 100%; padding: 16px; text-align: center; color: var(--text-3); font-size: 13px; }
+.ad-play { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: 42px; height: 42px; border-radius: 50%; background: rgba(0, 0, 0, .55); color: #fff; display: flex; align-items: center; justify-content: center; }
+.ad-play.small { width: 20px; height: 20px; }
+.ad-thumbs { display: flex; gap: 6px; flex-wrap: wrap; }
+.ad-thumbs button { position: relative; width: 52px; height: 52px; padding: 0; border-radius: 8px; overflow: hidden; border: 2px solid transparent; background: var(--surface-2); cursor: pointer; }
+.ad-thumbs button.on { border-color: var(--accent); }
+.ad-thumbs img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.ad-body { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.ad-head { display: flex; justify-content: space-between; gap: 10px; align-items: flex-start; flex-wrap: wrap; }
+.ad-head b { margin-right: 8px; }
+.ad-name { margin-top: 2px; overflow-wrap: anywhere; }
+.ad-links { display: flex; gap: 6px; flex-wrap: wrap; }
+.ad-links .btn { gap: 6px; text-decoration: none; }
+.ad-stats { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 13px; color: var(--text-2); padding: 8px 10px; background: var(--surface-2); border-radius: 8px; font-variant-numeric: tabular-nums; }
+.ad-stats b { color: var(--text); }
+.ad-rows { display: flex; flex-direction: column; gap: 8px; }
+.ad-row { display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 12px; font-size: 14px; }
+.ad-label { color: var(--text-2); font-size: 13px; }
+.ad-vals { display: flex; flex-direction: column; gap: 6px; min-width: 0; overflow-wrap: anywhere; }
+.ad-vals > div + div { padding-top: 6px; border-top: 1px dashed var(--border); }
+.ad-vals.mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; }
+.ad-text p { margin: 0; white-space: pre-wrap; }
+.ad-text p.clamped { display: -webkit-box; -webkit-line-clamp: 5; -webkit-box-orient: vertical; overflow: hidden; }
+.ad-link { color: var(--accent-text); word-break: break-all; }
+.ad-code { font-size: 12px; background: var(--surface-2); padding: 2px 6px; border-radius: 6px; word-break: break-all; }
+@media (max-width: 760px) {
+  .ad-card { grid-template-columns: 1fr; padding: 12px; }
+  .ad-main { aspect-ratio: auto; }
+  .ad-main img { height: auto; max-height: 460px; }
+  .ad-row { grid-template-columns: 1fr; gap: 2px; }
+}
