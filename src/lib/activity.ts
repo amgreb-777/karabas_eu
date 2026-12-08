@@ -141,6 +141,8 @@ export const ACTIONS: Record<string, { label: string; group: ActionGroup; icon: 
   'launch.delete': { label: 'Видалення запуску', group: 'launches', icon: 'trash' },
   'spend.refresh': { label: 'Оновлення витрат з Meta', group: 'launches', icon: 'refresh' },
   'sheets.sync': { label: 'Синхронізація з таблицями', group: 'launches', icon: 'table' },
+  'adset.pause': { label: 'Вимкнення групи в Meta', group: 'launches', icon: 'refresh' },
+  'adset.activate': { label: 'Увімкнення групи в Meta', group: 'launches', icon: 'refresh' },
   'report.upload': { label: 'Завантаження звіту', group: 'reports', icon: 'upload' },
   'report.delete': { label: 'Видалення звіту', group: 'reports', icon: 'trash' },
   'report.download': { label: 'Скачування звіту', group: 'reports', icon: 'download' },
@@ -249,6 +251,9 @@ export function describe(r: ActivityRow): string | null {
         ...sh.filter(s => !s.ok).map(s => `${s.label}: ${s.error ?? 'помилка'}`),
       ].join(', ')
     }
+    case 'adset.pause':
+    case 'adset.activate':
+      return [d.adset_id ? `група ${d.adset_id}` : null, d.from || d.to ? `${d.from ?? '—'} → ${d.to ?? '—'}` : null].filter(Boolean).join(' · ') || null
     case 'member.create':
       return `${d.full_name ? d.full_name + ' · ' : ''}${d.email ?? ''} · ${roleName(d.role)}`
     case 'member.role':

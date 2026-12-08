@@ -757,6 +757,8 @@ a.no-link:hover { border-bottom-style: solid; }
 .lc-sub { display: flex; align-items: center; gap: 8px 14px; flex-wrap: wrap; color: var(--text-2); }
 .lc-sub > span:first-child { display: inline-flex; gap: 6px; align-items: center; color: var(--text); font-weight: 600; }
 .lc-sub .pill { cursor: default; }
+.lc-sub .lc-adset-btn { height: 28px; gap: 6px; }
+.lc-sub .lc-adset-btn.danger { border-color: color-mix(in srgb, var(--critical) 35%, var(--border)); }
 
 .lc-timeline { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); padding: 18px 16px 16px; position: relative; }
 .lc-tl { display: flex; flex-direction: column; gap: 3px; position: relative; padding-top: 22px; min-width: 0; }
