@@ -16,6 +16,13 @@ function plural(n: number, [one, few, many]: [string, string, string]) {
 }
 const days = (n: number) => `${n} ${plural(n, ['день', 'дні', 'днів'])}`
 
+// Дата й час завершення групи за розкладом Meta — у київському часі
+const KYIV_DAY = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Kyiv', year: 'numeric', month: '2-digit', day: '2-digit' })
+const KYIV_TIME = new Intl.DateTimeFormat('uk-UA', { timeZone: 'Europe/Kyiv', hour: '2-digit', minute: '2-digit' })
+const dayDiff = (a: string, b: string) => Math.round((Date.parse(a.slice(0, 10)) - Date.parse(b.slice(0, 10))) / 86400_000)
+/** Статуси, за яких група ще показується (або от-от почне). */
+const RUNNING = new Set(['ACTIVE', 'IN_PROCESS', 'PENDING_REVIEW', 'WITH_ISSUES'])
+
 const META_STATUS: Record<string, string> = {
   ACTIVE: 'активна', PAUSED: 'на паузі', CAMPAIGN_PAUSED: 'кампанія на паузі', ADSET_PAUSED: 'на паузі',
   ARCHIVED: 'в архіві', DELETED: 'видалена', IN_PROCESS: 'обробляється', WITH_ISSUES: 'з помилками',
@@ -93,11 +100,26 @@ export default function LaunchCard({ launch, loading, reports, canEdit, onBack, 
     }
   }
 
+  // План — дата завершення групи в розкладі Meta; факт — останній день з показами саме цієї групи
+  const endAt = s?.adset_end ? new Date(s.adset_end) : null
+  const planStop = endAt ? KYIV_DAY.format(endAt) : null
+  const stillRunning = !!st && RUNNING.has(st) && (!endAt || endAt.getTime() > Date.now())
+  const factStop = stillRunning ? null : lastDay
+  const planNote = planStop
+    ? `о ${KYIV_TIME.format(endAt!)} за розкладом`
+    : s ? (l.adset_id ? 'без дати завершення' : 'немає ID групи') : undefined
+  const factNote = stillRunning
+    ? `ще показується${lastDay ? ` · останній показ ${fmtDate(lastDay)}` : ''}`
+    : factStop && planStop
+      ? (() => { const d = dayDiff(planStop, factStop); return d > 0 ? `на ${days(d)} раніше плану` : d < 0 ? `на ${days(-d)} пізніше плану` : 'за планом' })()
+      : !factStop && s ? 'показів не було' : undefined
+
   const timeline: { label: string; date: string | null; note?: string; tone?: string }[] = [
     { label: 'Задача на запуск', date: l.task_date },
     { label: 'Старт РК', date: l.start_date },
     { label: 'Перший показ', date: firstDay, tone: 'good' },
-    { label: 'Останній показ', date: lastDay },
+    { label: 'Зупинка · план', date: planStop, note: planNote },
+    { label: 'Зупинка · факт', date: factStop, note: factNote, tone: factStop ? 'done' : undefined },
     { label: 'Дата події', date: l.event_date, tone: 'accent', note: until !== null ? (until > 0 ? `через ${days(until)}` : until === 0 ? 'сьогодні' : `${days(-until)} тому`) : undefined },
   ]
 
@@ -120,6 +142,7 @@ export default function LaunchCard({ launch, loading, reports, canEdit, onBack, 
           {l.city && <span>{l.city}</span>}
           <span className={'pill ' + (l.status === 'в показе' ? 'pill-on' : 'pill-off')}>{l.status}</span>
           {st && <span className="muted small">Meta: {META_STATUS[st] ?? st.toLowerCase()}</span>}
+          {factStop && <span className="lc-stopped small" title="Останній день з показами цієї групи оголошень"><Icon name="pause" size={12} />зупинено {fmtDate(factStop)}</span>}
           {toggle && (
             <button type="button" className={'btn small lc-adset-btn' + (toggle === 'PAUSED' ? ' danger' : '')} onClick={switchAdset} disabled={switching || card.syncing}
               title={toggle === 'PAUSED' ? 'Зупинити покази цієї групи оголошень у Meta' : 'Відновити покази цієї групи оголошень у Meta'}>
