@@ -814,6 +814,7 @@ a.no-link:hover { border-bottom-style: solid; }
 
 /* Витрати по днях */
 .ds-head { align-items: center; }
+.page-head .ds-month { margin-left: auto; }
 .ds-month { display: inline-flex; align-items: center; gap: 6px; }
 .ds-month select { height: 32px; font-size: 13px; min-width: 150px; }
 .ds-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
@@ -862,7 +863,7 @@ a.no-link:hover { border-bottom-style: solid; }
   .ds-controls select.ds-cmp { width: 100%; min-width: 0; }
   .ds-acc { width: 100%; }
   .ds-acc button { flex: 1; padding: 5px 4px; }
-  .ds-controls .ds-month select { flex: 1; min-width: 0; width: auto; }
+  .ds-month select { flex: 1; min-width: 0; width: auto; }
 }
 
 /* Тижні × тип бюджету (вкладка «Динаміка») */

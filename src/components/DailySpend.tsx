@@ -101,15 +101,59 @@ const ACC_VIEWS: { id: AccView; label: string; title: string }[] = [
   { id: 'cmp', label: 'Порівняння', title: 'Кабінети поруч: стовпчик кожного кабінету окремо' },
 ]
 
-/** Витрати Meta з обох кабінетів по днях місяця або по місяцях року, з порівнянням з іншим періодом. */
-export default function DailySpend({ onPeriodChange }: { onPeriodChange?: (period: string) => void } = {}) {
+/** Доступні періоди: місяці й роки, за які Meta ще віддає статистику (від найновіших). */
+function usePeriods() {
   const today = kyivDay()
   const curMonth = today.slice(0, 7)
   const curYear = today.slice(0, 4)
-  const [period, setPeriod] = useState(curMonth) // за замовчуванням — поточний місяць
+  return useMemo(() => {
+    const floor = shiftMonth(curMonth, -KEEP_MONTHS)
+    const months: string[] = []
+    for (let m = curMonth; m >= floor; m = shiftMonth(m, -1)) months.push(m)
+    const years: string[] = []
+    for (let y = Number(curYear); y >= Number(floor.slice(0, 4)); y--) years.push(String(y))
+    return { months, years }
+  }, [curMonth, curYear])
+}
+
+/** Вибір періоду: стрілки ← → і список «Місяць / Рік цілком». */
+export function PeriodPicker({ period, onChange }: { period: string; onChange: (period: string) => void }) {
+  const { months, years } = usePeriods()
+  const list = isYear(period) ? years : months
+  const canPrev = list.includes(shiftPeriod(period, -1))
+  const canNext = list.includes(shiftPeriod(period, 1))
+  return (
+    <div className="ds-month">
+      <button type="button" className="btn small icon-only" onClick={() => onChange(shiftPeriod(period, -1))} disabled={!canPrev} aria-label="Попередній період">
+        <Icon name="arrowLeft" size={16} />
+      </button>
+      <select value={period} onChange={e => onChange(e.target.value)} aria-label="Період">
+        <optgroup label="Місяць">
+          {months.map(m => <option key={m} value={m}>{monthLabel(m, true)}</option>)}
+        </optgroup>
+        <optgroup label="Рік цілком">
+          {years.map(y => <option key={y} value={y}>{y} рік</option>)}
+        </optgroup>
+      </select>
+      <button type="button" className="btn small icon-only" onClick={() => onChange(shiftPeriod(period, 1))} disabled={!canNext} aria-label="Наступний період">
+        <Icon name="arrowRight" size={16} />
+      </button>
+    </div>
+  )
+}
+
+/** Витрати Meta з обох кабінетів по днях місяця або по місяцях року, з порівнянням з іншим періодом.
+ *  Період керується ззовні (сторінка показує той самий вибір і вгорі). */
+export default function DailySpend({ period, onPeriodChange }: { period: string; onPeriodChange: (period: string) => void }) {
+  const today = kyivDay()
+  const curMonth = today.slice(0, 7)
+  const curYear = today.slice(0, 4)
   const [cmpSel, setCmp] = useState<string>('') // період для порівняння ('' — без порівняння)
   const [acc, setAcc] = useState<AccView>('all')
-  useEffect(() => onPeriodChange?.(period), [period, onPeriodChange])
+  // Порівнюємо однакові періоди: місяць з місяцем, рік з роком
+  useEffect(() => {
+    setCmp(c => (c && (isYear(c) !== isYear(period) || c === period) ? '' : c))
+  }, [period])
   // У режимі «кабінети поруч» порівняння періодів вимкнене: інакше 4 стовпчики на день
   const cmp = acc === 'cmp' ? '' : cmpSel
   const ids: string[] = acc === 'all' || acc === 'cmp' ? [...ACCOUNT_ORDER] : [acc]
@@ -122,20 +166,7 @@ export default function DailySpend({ onPeriodChange }: { onPeriodChange?: (perio
   const paceMonth = running0 && weekStart < (isYear(period) ? `${period}-01-01` : `${period}-01`) ? weekStart.slice(0, 7) : null
   const pace = useDailySpend(paceMonth)
 
-  const { months, years } = useMemo(() => {
-    const floor = shiftMonth(curMonth, -KEEP_MONTHS)
-    const months: string[] = []
-    for (let m = curMonth; m >= floor; m = shiftMonth(m, -1)) months.push(m)
-    const years: string[] = []
-    for (let y = Number(curYear); y >= Number(floor.slice(0, 4)); y--) years.push(String(y))
-    return { months, years }
-  }, [curMonth, curYear])
-
-  const choosePeriod = (p: string) => {
-    setPeriod(p)
-    // Порівнюємо однакові періоди: місяць з місяцем, рік з роком
-    if (cmpSel && (isYear(cmpSel) !== isYear(p) || cmpSel === p)) setCmp('')
-  }
+  const { months, years } = usePeriods()
   const cmpOptions = (isYear(period) ? years : months).filter(p => p !== period)
 
   const view = useMemo(() => {
@@ -252,8 +283,6 @@ export default function DailySpend({ onPeriodChange }: { onPeriodChange?: (perio
   const cmpReady = !!cmp && !!other.rows
   const cmpLine = (f: Metric, fmt: (n: number) => string) =>
     cmpReady ? `${periodName(cmp)}${view.running ? ' (ті ж дні)' : ''}: ${fmt(c[f])}${c[f] ? ` · ${delta(t[f], c[f])}` : ''}` : null
-  const canPrev = (isYear(period) ? years : months).includes(shiftPeriod(period, -1))
-  const canNext = (isYear(period) ? years : months).includes(shiftPeriod(period, 1))
   const name = periodName(period)
   const unit = isYear(period) ? 'по місяцях' : 'по днях'
   const cmpLabel = cmp ? periodName(cmp) : undefined
@@ -340,22 +369,7 @@ export default function DailySpend({ onPeriodChange }: { onPeriodChange?: (perio
               <button key={v.id} type="button" className={acc === v.id ? 'on' : ''} aria-pressed={acc === v.id} title={v.title} onClick={() => setAcc(v.id)}>{v.label}</button>
             ))}
           </div>
-          <div className="ds-month">
-            <button type="button" className="btn small icon-only" onClick={() => choosePeriod(shiftPeriod(period, -1))} disabled={!canPrev} aria-label="Попередній період">
-              <Icon name="arrowLeft" size={16} />
-            </button>
-            <select value={period} onChange={e => choosePeriod(e.target.value)} aria-label="Період">
-              <optgroup label="Місяць">
-                {months.map(m => <option key={m} value={m}>{monthLabel(m, true)}</option>)}
-              </optgroup>
-              <optgroup label="Рік цілком">
-                {years.map(y => <option key={y} value={y}>{y} рік</option>)}
-              </optgroup>
-            </select>
-            <button type="button" className="btn small icon-only" onClick={() => choosePeriod(shiftPeriod(period, 1))} disabled={!canNext} aria-label="Наступний період">
-              <Icon name="arrowRight" size={16} />
-            </button>
-          </div>
+          <PeriodPicker period={period} onChange={onPeriodChange} />
           <select className="ds-cmp" value={cmp} onChange={e => setCmp(e.target.value)} aria-label="Порівняти з періодом" disabled={acc === 'cmp'}
             title={acc === 'cmp' ? 'Порівняння періодів доступне в режимах «Разом» і «Кабінет 1/2»' : undefined}>
             <option value="">Без порівняння</option>

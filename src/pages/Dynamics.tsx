@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import type { Launch } from '../types'
-import DailySpend from '../components/DailySpend'
+import DailySpend, { PeriodPicker } from '../components/DailySpend'
 import BudgetWeeks from '../components/BudgetWeeks'
 import { kyivDay } from '../lib/accountSpend'
 
@@ -15,8 +15,9 @@ export default function Dynamics({ launches }: { launches: Launch[] }) {
           <h1>Динаміка помісячно</h1>
           <p className="muted">Витрати, покази й кліки за посиланням з обох кабінетів Meta — по днях місяця або по місяцях року</p>
         </div>
+        <PeriodPicker period={period} onChange={setPeriod} />
       </div>
-      <DailySpend onPeriodChange={setPeriod} />
+      <DailySpend period={period} onPeriodChange={setPeriod} />
       <BudgetWeeks period={period} launches={launches} />
     </div>
   )
