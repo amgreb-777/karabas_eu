@@ -164,7 +164,7 @@ export default function App() {
         ) : current === 'dashboard' ? (
           <Dashboard rows={data.rows} loading={data.loading} onOpenLaunches={i => go('launches', i ?? null)} />
         ) : current === 'dynamics' ? (
-          <Dynamics />
+          <Dynamics launches={data.rows} />
         ) : current === 'launches' ? (
           <>
             {cardId !== null && (

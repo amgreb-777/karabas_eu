@@ -1,7 +1,13 @@
+import { useState } from 'react'
+import type { Launch } from '../types'
 import DailySpend from '../components/DailySpend'
+import BudgetWeeks from '../components/BudgetWeeks'
+import { kyivDay } from '../lib/accountSpend'
 
-/** Окрема вкладка: динаміка витрат, показів і кліків Meta по днях / місяцях з порівнянням періодів. */
-export default function Dynamics() {
+/** Окрема вкладка: динаміка витрат, показів і кліків Meta по днях / місяцях з порівнянням періодів
+ *  і тижневий розріз витрат за типами бюджету. */
+export default function Dynamics({ launches }: { launches: Launch[] }) {
+  const [period, setPeriod] = useState(() => kyivDay().slice(0, 7))
   return (
     <div className="page dynamics">
       <div className="page-head">
@@ -10,7 +16,8 @@ export default function Dynamics() {
           <p className="muted">Витрати, покази й кліки за посиланням з обох кабінетів Meta — по днях місяця або по місяцях року</p>
         </div>
       </div>
-      <DailySpend />
+      <DailySpend onPeriodChange={setPeriod} />
+      <BudgetWeeks period={period} launches={launches} />
     </div>
   )
 }

@@ -6,8 +6,9 @@ import { Icon } from '../components/Icon'
 import LaunchEditor from '../components/LaunchEditor'
 import ReportButton from '../components/ReportButton'
 import type { ReportsApi } from '../lib/useReports'
-import { logActivity, type SpendReport } from '../lib/activity'
+import { logActivity, type SpendReport, type SyncReport } from '../lib/activity'
 import SpendReportDialog from '../components/SpendReport'
+import SyncReportDialog from '../components/SyncReport'
 import { cardHref, hasCard } from '../lib/launchCard'
 
 type SortKey = 'row_no' | 'event_date' | 'start_date' | 'city' | 'event_name' | 'campaign_type' | 'daily_budget' | 'total_budget' | 'spent_usd' | 'status'
@@ -50,6 +51,8 @@ export default function Launches({ rows: allRows, loading, canEdit, update, crea
   const rows = useMemo(() => allRows.filter(r => r.year === LAUNCHES_YEAR), [allRows])
   const [syncing, setSyncing] = useState(false)
   const [spendReport, setSpendReport] = useState<SpendReport | null>(null)
+  const [sheetSync, setSheetSync] = useState(false)
+  const [syncReport, setSyncReport] = useState<SyncReport | null>(null)
   const lastSync = useMemo(() => rows.reduce<string | null>((m, r) => (r.spent_synced_at && (!m || r.spent_synced_at > m) ? r.spent_synced_at : m), null), [rows])
   const prefs = useMemo(loadPrefs, [])
   const [q, setQ] = useState('')
@@ -200,6 +203,26 @@ export default function Launches({ rows: allRows, loading, canEdit, update, crea
     }
   }
 
+  async function syncSheets() {
+    setSheetSync(true)
+    try {
+      const { data, error } = await supabase.functions.invoke('sync-sheets', { body: {} })
+      if (error) {
+        let msg = error.message
+        try {
+          msg = (await (error as { context?: Response }).context?.json())?.error ?? msg
+        } catch { /* тіло без JSON */ }
+        throw new Error(msg)
+      }
+      await reload?.()
+      setSyncReport(data as SyncReport)
+    } catch (e) {
+      setToast('Не вдалося синхронізувати: ' + (e as Error).message)
+    } finally {
+      setSheetSync(false)
+    }
+  }
+
   const reportBtn = (r: Launch, labelled?: boolean) => (
     <ReportButton
       reports={reports.byLaunch.get(r.id)}
@@ -265,6 +288,17 @@ export default function Launches({ rows: allRows, loading, canEdit, update, crea
           }} title="Експорт відфільтрованих рядків у CSV">
             <Icon name="download" /><span className="hide-sm">CSV</span>
           </button>
+          {canEdit && (
+            <button
+              className={'btn' + (sheetSync ? ' is-busy' : '')}
+              disabled={sheetSync}
+              onClick={syncSheets}
+              aria-label="Синхронізувати з робочими таблицями"
+              title={'Підтягнути нові рядки з робочих Google-таблиць «Карабас target UKR» і «запуски teatr.org» та доповнити порожні поля наявних запусків.\nПравки, зроблені в застосунку, не перезаписуються.'}
+            >
+              <Icon name="table" className={sheetSync ? 'pulse' : undefined} /><span className="hide-sm">{sheetSync ? 'Синхронізую…' : 'Синхронізувати з таблицями'}</span>
+            </button>
+          )}
           {canEdit && (
             <button
               className={'btn' + (syncing ? ' is-busy' : '')}
@@ -511,6 +545,18 @@ export default function Launches({ rows: allRows, loading, canEdit, update, crea
             const r = rows.find(x => x.id === id)
             if (!r) return
             setSpendReport(null)
+            setEditing(r)
+          }}
+        />
+      )}
+      {syncReport && (
+        <SyncReportDialog
+          report={syncReport}
+          onClose={() => setSyncReport(null)}
+          onOpen={l => {
+            const r = rows.find(x => (l.id !== undefined && x.id === l.id) || (x.source === l.source && x.row_no === l.row_no))
+            if (!r) return
+            setSyncReport(null)
             setEditing(r)
           }}
         />

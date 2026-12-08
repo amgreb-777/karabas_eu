@@ -32,28 +32,6 @@ export interface DailyStat {
   purchases: number
 }
 
-export interface CompetitorSearch {
-  query: string
-  found: number
-  matched: number
-  error: string | null
-  searched_at: string
-}
-
-export interface CompetitorAd {
-  ad_id: string
-  page_id: string | null
-  page_name: string | null
-  title: string | null
-  body: string | null
-  start_time: string | null
-  stop_time: string | null
-  snapshot_url: string | null
-  platforms: string[] | null
-  date_match: boolean
-  city_match: boolean
-}
-
 const STALE_MS = 3 * 3600_000 // статистику з Meta оновлюємо автоматично, якщо вона старша за 3 год
 
 async function invoke(name: string, body: Record<string, unknown>) {
@@ -69,18 +47,14 @@ async function invoke(name: string, body: Record<string, unknown>) {
   return data
 }
 
-/** Дані картки: статистика з Meta (кеш у базі + автооновлення) і реклама конкурентів. */
+/** Дані картки: статистика з Meta (кеш у базі + автооновлення). */
 export function useLaunchCard(launch: Launch | undefined) {
   const id = launch?.id
   const [stats, setStats] = useState<LaunchStats | null>(null)
   const [daily, setDaily] = useState<DailyStat[]>([])
-  const [search, setSearch] = useState<CompetitorSearch | null>(null)
-  const [ads, setAds] = useState<CompetitorAd[]>([])
   const [loaded, setLoaded] = useState(false)
   const [syncing, setSyncing] = useState(false)
-  const [searching, setSearching] = useState(false)
   const [statsErr, setStatsErr] = useState<string | null>(null)
-  const [searchErr, setSearchErr] = useState<string | null>(null)
 
   const loadStats = useCallback(async () => {
     if (!id) return null
@@ -92,18 +66,6 @@ export function useLaunchCard(launch: Launch | undefined) {
     setStats(st)
     setDaily(((d.data as DailyStat[] | null) ?? []).map(r => ({ ...r, spend: Number(r.spend) })))
     return st
-  }, [id])
-
-  const loadAds = useCallback(async () => {
-    if (!id) return null
-    const [s, a] = await Promise.all([
-      supabase.from('competitor_searches').select('query,found,matched,error,searched_at').eq('launch_id', id).maybeSingle(),
-      supabase.from('competitor_ads').select('*').eq('launch_id', id).order('start_time', { ascending: true }),
-    ])
-    const se = (s.data as CompetitorSearch | null) ?? null
-    setSearch(se)
-    setAds((a.data as CompetitorAd[] | null) ?? [])
-    return se
   }, [id])
 
   const refreshStats = useCallback(async () => {
@@ -120,37 +82,22 @@ export function useLaunchCard(launch: Launch | undefined) {
     }
   }, [id, loadStats])
 
-  const runSearch = useCallback(async (query?: string) => {
-    if (!id) return
-    setSearching(true)
-    setSearchErr(null)
-    try {
-      await invoke('competitor-ads', { launch_id: id, ...(query ? { query } : {}) })
-    } catch (e) {
-      setSearchErr((e as Error).message)
-    } finally {
-      await loadAds()
-      setSearching(false)
-    }
-  }, [id, loadAds])
-
   useEffect(() => {
     if (!id) return
     let alive = true
     setLoaded(false)
-    setStats(null); setDaily([]); setSearch(null); setAds([]); setStatsErr(null); setSearchErr(null)
-    Promise.all([loadStats(), loadAds()]).then(([st, se]) => {
+    setStats(null); setDaily([]); setStatsErr(null)
+    loadStats().then(st => {
       if (!alive) return
       setLoaded(true)
       const stale = !st || Date.now() - new Date(st.synced_at).getTime() > STALE_MS
       if (stale && launch?.adset_id) refreshStats()
-      if (!se) runSearch()
     })
     return () => { alive = false }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id])
 
-  return { stats, daily, search, ads, loaded, syncing, searching, statsErr, searchErr, refreshStats, runSearch }
+  return { stats, daily, loaded, syncing, statsErr, refreshStats }
 }
 
 /** Рядки без показів на краях (Meta інколи повертає нулі після зупинки) відкидаємо. */
