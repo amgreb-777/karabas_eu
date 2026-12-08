@@ -1,0 +1,260 @@
+// Продаж квитків по подіях зі звіту продажів Karabas (sale.karabas.com, «Загальний звіт» за посиланням).
+// Забирає таблицю звіту, зіставляє кожен рядок (подія · дата · місто) із запусками і пише в launches:
+// tickets_sold = «Разом, шт» (продано + у реалізації, сума по сеансах), tickets_detail, tickets_synced_at.
+// Посилання на звіт — у app_settings.sales_report_url (або секреті SALES_REPORT_URL). Викликати можуть власник і редактори.
+// Тіло: {} | { "dry_run": true } — лише показати зіставлення без запису | { "report_url": "…" } — власник змінює посилання.
+import 'jsr:@supabase/functions-js/edge-runtime.d.ts'
+import { createClient } from 'jsr:@supabase/supabase-js@2'
+
+const cors = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+  'Access-Control-Allow-Methods': 'POST, OPTIONS',
+}
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { ...cors, 'Content-Type': 'application/json' } })
+
+interface SaleRow {
+  title: string
+  session: string
+  date: string
+  time: string | null
+  city: string
+  organizer: string
+  sold: number
+  sold_sum: number
+  reserved: number
+  reserved_sum: number
+  qty: number
+  sum: number
+}
+interface LaunchLite { id: number; row_no: number; source: string; event_name: string | null; city: string | null; event_date: string | null; tickets_sold: number | null }
+
+const ENT: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: '’', nbsp: ' ', laquo: '«', raquo: '»' }
+const unescape = (s: string) => s
+  .replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n)))
+  .replace(/&#x([0-9a-f]+);/gi, (_, n) => String.fromCodePoint(parseInt(n, 16)))
+  .replace(/&([a-z]+);/gi, (m, n) => ENT[n.toLowerCase()] ?? m)
+const text = (h: string) => unescape(h.replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ').trim()
+const int = (s: string) => Number(s.replace(/[^\d-]/g, '')) || 0
+/** «Назва (дд.мм.рррр гг:хх), Місто» */
+const SESSION = /\((\d\d)\.(\d\d)\.(\d{4})(?: (\d\d:\d\d))?\),\s*(.+)$/
+const amount = (s: string) => Number(s.replace(/[\s\u00a0]/g, '').replace(',', '.')) || 0
+
+/** Таблиця звіту: Подія | Захід | Валюта | Організатор | Продано, шт | Сума | У реалізації, шт | Сума | Знижка бонуси | Знижка промокод | Разом, шт | Разом */
+function parseReport(html: string): { rows: SaleRow[]; meta: Record<string, string> } {
+  const tables = html.match(/<table[\s\S]*?<\/table>/gi) ?? []
+  const meta: Record<string, string> = {}
+  let rows: SaleRow[] = []
+  for (const t of tables) {
+    const trs = t.match(/<tr[\s\S]*?<\/tr>/gi) ?? []
+    const cells = trs.map(tr => (tr.match(/<t[hd][^>]*>[\s\S]*?<\/t[hd]>/gi) ?? []).map(text))
+    if (cells[0]?.[0] === 'Фільтр') {
+      for (const c of cells.slice(1)) if (c.length >= 2) meta[c[0].replace(/:$/, '')] = c[1]
+      continue
+    }
+    const head = cells[0] ?? []
+    const iQty = head.findIndex(h => /^Разом, шт/i.test(h))
+    if (head[0] !== 'Подія' || iQty < 0) continue
+    const iSold = head.findIndex(h => /^Продано, шт/i.test(h))
+    const iRes = head.findIndex(h => /^У реалізації, шт/i.test(h))
+    rows = cells.slice(1).flatMap(c => {
+      const m = SESSION.exec(c[1] ?? '')
+      if (!m) return [] // «Итого» та службові рядки
+      return [{
+        title: c[0], session: c[1], date: `${m[3]}-${m[2]}-${m[1]}`, time: m[4] ?? null, city: m[5], organizer: c[3] ?? '',
+        sold: int(c[iSold] ?? ''), sold_sum: amount(c[iSold + 1] ?? ''), reserved: int(c[iRes] ?? ''), reserved_sum: amount(c[iRes + 1] ?? ''),
+        qty: int(c[iQty]), sum: amount(c[iQty + 1] ?? ''),
+      }]
+    })
+  }
+  // Події з фільтра звіту, яких немає в таблиці, — продажів ще не було (0 шт)
+  const seen = new Set(rows.map(r => r.session))
+  for (const ses of (meta['Мероприятия'] ?? '').split(/;\s+/)) {
+    const m = SESSION.exec(ses.trim())
+    if (!m || seen.has(ses.trim())) continue
+    seen.add(ses.trim())
+    rows.push({
+      title: ses.split(' (')[0].split(', ')[0], session: ses.trim(), date: `${m[3]}-${m[2]}-${m[1]}`, time: m[4] ?? null, city: m[5], organizer: '',
+      sold: 0, sold_sum: 0, reserved: 0, reserved_sum: 0, qty: 0, sum: 0,
+    })
+  }
+  for (const k of Object.keys(meta)) meta[k] = meta[k].slice(0, 300)
+  return { rows, meta }
+}
+
+// Латинські i/I з таблиць («Макарiв») → кириличні, апострофи й лапки геть, «Первомайск» = «Первомайськ»
+const norm = (s: string) => s.toLowerCase().replace(/i/g, 'і').replace(/[ʼ'’`"«»]/g, '').replace(/ё/g, 'е')
+const cityKey = (c: string | null) => norm((c ?? '').split(',')[0].split('(')[0]).replace(/ь/g, '').replace(/[^a-zа-яіїєґ0-9]/g, '')
+const STOP = new Set(['біля', 'поблизу', 'про', 'для', 'від', 'та', 'and', 'the'])
+const tokens = (s: string) => new Set(norm(s).replace(/[^a-zа-яіїєґ0-9]+/g, ' ').split(' ').filter(t => t.length >= 3 && !STOP.has(t)).map(t => t.slice(0, 6)))
+/** Схожість назв: спільні слова / слова коротшої назви («Конотопська відьма» ⊂ «Конотопська відьма. Гастролі театру…»)
+ *  і окремо — частка слів назви запуску (строгіша, для перенесених подій). */
+function score(name: string, r: SaleRow): { s: number; own: number } {
+  const a = tokens(name)
+  const b = tokens(r.title)
+  for (const t of tokens(r.session.replace(/\(\d\d\.\d\d\.\d{4}.*$/, ''))) b.add(t)
+  if (!a.size || !b.size) return { s: 0, own: 0 }
+  let hit = 0
+  for (const t of a) if (b.has(t)) hit++
+  return { s: hit / Math.min(a.size, tokens(r.title).size || b.size), own: hit / a.size }
+}
+const days = (a: string, b: string) => Math.abs(Date.parse(a) - Date.parse(b)) / 86_400_000
+
+type Match = { rows: SaleRow[]; by: 'date' | 'moved' }
+/** Та сама дата й місто, назва збігається (усі сеанси цієї події того дня). */
+function matchDay(l: LaunchLite, byCity: Map<string, SaleRow[]>): Match | null {
+  if (!l.event_date || !l.city) return null
+  const day = (byCity.get(cityKey(l.city)) ?? []).filter(r => r.date === l.event_date)
+    .map(r => ({ r, ...score(l.event_name ?? '', r) })).filter(x => x.s >= 0.6)
+  if (!day.length) return null
+  const best = Math.max(...day.map(x => x.s))
+  return { rows: day.filter(x => x.s >= best - 1e-9).map(x => x.r), by: 'date' }
+}
+/** Подію перенесли: рядки звіту, які не забрав жоден запуск з точною датою, віддаємо найближчому за датою
+ *  запуску тієї ж події в тому ж місті (±120 днів), у якого збігу за датою немає. */
+function matchMoved(free: SaleRow[], rest: LaunchLite[]): Map<number, Match> {
+  const groups = new Map<string, SaleRow[]>()
+  for (const r of free) {
+    const k = `${cityKey(r.city)}|${r.date}|${norm(r.title)}`
+    groups.set(k, [...(groups.get(k) ?? []), r])
+  }
+  const cand: { l: LaunchLite; rows: SaleRow[]; d: number }[] = []
+  for (const rows of groups.values()) {
+    const r = rows[0]
+    const ls = rest.filter(l => l.event_date && cityKey(l.city) === cityKey(r.city))
+      .map(l => ({ l, ...score(l.event_name ?? '', r), d: days(r.date, l.event_date!) }))
+      .filter(x => x.s >= 0.8 && x.own >= 0.6 && x.d <= 120)
+    if (!ls.length) continue
+    const near = Math.min(...ls.map(x => x.d))
+    for (const x of ls) if (x.d === near) cand.push({ l: x.l, rows, d: near })
+  }
+  const out = new Map<number, Match>()
+  for (const c of cand.sort((a, b) => a.d - b.d)) if (!out.has(c.l.id)) out.set(c.l.id, { rows: c.rows, by: 'moved' })
+  return out
+}
+
+Deno.serve(async req => {
+  if (req.method === 'OPTIONS') return new Response('ok', { headers: cors })
+  if (req.method !== 'POST') return json({ error: 'Method not allowed' }, 405)
+
+  const admin = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, {
+    auth: { persistSession: false, autoRefreshToken: false },
+  })
+  const jwt = (req.headers.get('Authorization') ?? '').replace(/^Bearer\s+/i, '')
+  const { data: authData } = await admin.auth.getUser(jwt)
+  const caller = authData?.user
+  if (!caller) return json({ error: 'Потрібно увійти' }, 401)
+  const { data: me } = await admin.from('workspace_members').select('role, email').eq('user_id', caller.id).maybeSingle()
+  if (me?.role !== 'owner' && me?.role !== 'editor') return json({ error: 'Оновлювати продажі можуть власник і редактори' }, 403)
+
+  const body = await req.json().catch(() => ({}))
+  const dry = body?.dry_run === true
+  // Нове посилання на звіт може зберегти власник: { "report_url": "https://sale.karabas.com/Link.aspx?view=…" }
+  if (typeof body?.report_url === 'string') {
+    if (me.role !== 'owner') return json({ error: 'Змінити посилання на звіт може лише власник' }, 403)
+    let u: URL
+    try { u = new URL(body.report_url) } catch { return json({ error: 'Некоректне посилання' }, 400) }
+    if (u.protocol !== 'https:' || u.hostname !== 'sale.karabas.com') return json({ error: 'Потрібне посилання на звіт sale.karabas.com' }, 400)
+    const { error } = await admin.from('app_settings').upsert({ key: 'sales_report_url', value: u.toString(), updated_at: new Date().toISOString() })
+    if (error) return json({ error: error.message }, 500)
+  }
+  const { data: setting } = await admin.from('app_settings').select('value').eq('key', 'sales_report_url').maybeSingle()
+  const url = Deno.env.get('SALES_REPORT_URL') || setting?.value
+  if (!url) return json({ error: 'Не налаштовано посилання на звіт продажів sale.karabas.com' }, 500)
+
+  let html: string
+  try {
+    const res = await fetch(url, { signal: AbortSignal.timeout(60_000), headers: { 'User-Agent': 'Mozilla/5.0 (karabas-launches)' } })
+    if (!res.ok) return json({ ok: false, error: `Звіт продажів недоступний: HTTP ${res.status}` })
+    html = await res.text()
+  } catch (e) {
+    return json({ ok: false, error: 'Не вдалося завантажити звіт продажів: ' + (e as Error).message })
+  }
+  const { rows, meta } = parseReport(html)
+  if (!rows.length) return json({ ok: false, error: 'У звіті продажів не знайдено таблиці з подіями (можливо, посилання застаріло)' })
+
+  const dates = rows.map(r => r.date).sort()
+  const from = new Date(Date.parse(dates[0]) - 150 * 86_400_000).toISOString().slice(0, 10)
+  const to = new Date(Date.parse(dates[dates.length - 1]) + 150 * 86_400_000).toISOString().slice(0, 10)
+  const launches: LaunchLite[] = []
+  for (let off = 0; ; off += 1000) { // PostgREST віддає не більше 1000 рядків за запит
+    const { data, error: lErr } = await admin.from('launches')
+      .select('id, row_no, source, event_name, city, event_date, tickets_sold')
+      .gte('event_date', from).lte('event_date', to).order('id').range(off, off + 999)
+    if (lErr) return json({ error: lErr.message }, 500)
+    launches.push(...(data ?? []))
+    if (!data || data.length < 1000) break
+  }
+
+  const byCity = new Map<string, SaleRow[]>()
+  for (const r of rows) {
+    const k = cityKey(r.city)
+    byCity.set(k, [...(byCity.get(k) ?? []), r])
+  }
+
+  const now = new Date().toISOString()
+  const used = new Set<SaleRow>()
+  const linked: { id: number; row_no: number; source: string; event_name: string | null; city: string | null; event_date: string | null; qty: number; from: number | null; by: Match['by']; report_date: string }[] = []
+  const updates: { id: number; tickets_sold: number; tickets_detail: unknown; tickets_synced_at: string }[] = []
+  const dayMatch = new Map<number, Match>()
+  for (const l of launches) {
+    const m = matchDay(l, byCity)
+    if (m) { dayMatch.set(l.id, m); m.rows.forEach(r => used.add(r)) }
+  }
+  const movedMatch = matchMoved(rows.filter(r => !used.has(r)), launches.filter(l => !dayMatch.has(l.id)))
+  for (const l of launches) {
+    const m = dayMatch.get(l.id) ?? movedMatch.get(l.id)
+    if (!m) continue
+    m.rows.forEach(r => used.add(r))
+    const qty = m.rows.reduce((s, r) => s + r.qty, 0)
+    const detail = {
+      by: m.by,
+      report_date: m.rows[0].date,
+      sold: m.rows.reduce((s, r) => s + r.sold, 0),
+      reserved: m.rows.reduce((s, r) => s + r.reserved, 0),
+      sum: Math.round(m.rows.reduce((s, r) => s + r.sum, 0) * 100) / 100,
+      currency: 'UAH',
+      sessions: m.rows.map(r => ({ title: r.title, session: r.session, date: r.date, time: r.time, city: r.city, organizer: r.organizer, sold: r.sold, reserved: r.reserved, qty: r.qty, sum: r.sum })),
+    }
+    updates.push({ id: l.id, tickets_sold: qty, tickets_detail: detail, tickets_synced_at: now })
+    linked.push({ id: l.id, row_no: l.row_no, source: l.source, event_name: l.event_name, city: l.city, event_date: l.event_date, qty, from: l.tickets_sold, by: m.by, report_date: m.rows[0].date })
+  }
+  const unmatched = rows.filter(r => !used.has(r)).map(r => ({ title: r.title, date: r.date, time: r.time, city: r.city, qty: r.qty }))
+
+  let failed = 0
+  if (!dry) {
+    for (let i = 0; i < updates.length; i += 25) {
+      const chunk = updates.slice(i, i + 25)
+      const res = await Promise.all(chunk.map(u => admin.from('launches').update({ tickets_sold: u.tickets_sold, tickets_detail: u.tickets_detail, tickets_synced_at: u.tickets_synced_at }).eq('id', u.id)))
+      failed += res.filter(r => r.error).length
+    }
+  }
+
+  const report = {
+    ok: true,
+    dry_run: dry,
+    report_rows: rows.length,
+    report_total: rows.reduce((s, r) => s + r.qty, 0),
+    sales_period: meta['Период продаж'] ?? null,
+    events_period: meta['Период мероприятий'] ?? null,
+    linked_count: linked.length,
+    changed_count: linked.filter(x => x.from !== x.qty).length,
+    moved_count: linked.filter(x => x.by === 'moved').length,
+    unmatched_count: unmatched.length,
+    failed,
+    linked,
+    unmatched,
+    synced_at: now,
+  }
+  if (!dry) {
+    const { error: logErr } = await admin.from('activity_log').insert({
+      user_id: caller.id,
+      actor_email: me?.email ?? caller.email,
+      action: 'sales.sync',
+      details: { ...report, linked: linked.filter(x => x.from !== x.qty).slice(0, 200) },
+    })
+    if (logErr) console.error('activity_log', logErr.message)
+  }
+  return json(report)
+})

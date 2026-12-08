@@ -12,7 +12,7 @@ import SpendReportDialog from '../components/SpendReport'
 import SyncReportDialog from '../components/SyncReport'
 import { cardHref, hasCard } from '../lib/launchCard'
 
-type SortKey = 'row_no' | 'event_date' | 'start_date' | 'city' | 'event_name' | 'campaign_type' | 'daily_budget' | 'total_budget' | 'spent_usd' | 'status'
+type SortKey = 'row_no' | 'event_date' | 'start_date' | 'city' | 'event_name' | 'campaign_type' | 'daily_budget' | 'total_budget' | 'spent_usd' | 'tickets_sold' | 'status'
   | 'meta_status' | 'first_impression_date' | 'show_end'
 type Period = 'all' | 'upcoming' | 'past'
 
@@ -55,6 +55,8 @@ export default function Launches({ rows: allRows, loading, canEdit, update, crea
   const [spendReport, setSpendReport] = useState<SpendReport | null>(null)
   const [sheetSync, setSheetSync] = useState(false)
   const [syncReport, setSyncReport] = useState<SyncReport | null>(null)
+  const [salesSync, setSalesSync] = useState(false)
+  const lastSales = useMemo(() => rows.reduce<string | null>((m, r) => (r.tickets_synced_at && (!m || r.tickets_synced_at > m) ? r.tickets_synced_at : m), null), [rows])
   const lastSync = useMemo(() => rows.reduce<string | null>((m, r) => (r.spent_synced_at && (!m || r.spent_synced_at > m) ? r.spent_synced_at : m), null), [rows])
   const prefs = useMemo(loadPrefs, [])
   const [q, setQ] = useState('')
@@ -169,6 +171,7 @@ export default function Launches({ rows: allRows, loading, canEdit, update, crea
       daily: filtered.reduce((s, r) => s + (r.status === 'в показе' ? r.daily_budget ?? 0 : 0), 0),
       total: filtered.reduce((s, r) => s + (r.total_budget ?? 0), 0),
       spent: filtered.reduce((s, r) => s + (r.spent_usd ?? 0), 0),
+      tickets: filtered.reduce((s, r) => s + (r.tickets_sold ?? 0), 0),
       active: filtered.filter(r => r.status === 'в показе').length,
     }),
     [filtered],
@@ -231,6 +234,47 @@ export default function Launches({ rows: allRows, loading, canEdit, update, crea
     } finally {
       setSheetSync(false)
     }
+  }
+
+  async function syncSales() {
+    setSalesSync(true)
+    try {
+      const { data, error } = await supabase.functions.invoke('sync-sales', { body: {} })
+      if (error) {
+        let msg = error.message
+        try {
+          msg = (await (error as { context?: Response }).context?.json())?.error ?? msg
+        } catch { /* тіло без JSON */ }
+        throw new Error(msg)
+      }
+      if (!data?.ok) throw new Error(data?.error ?? 'невідома помилка')
+      await reload?.()
+      setToast(`Продажі оновлено: прив’язано ${data.linked_count} запусків` +
+        (data.moved_count ? `, з них ${data.moved_count} з іншою датою у звіті` : '') +
+        (data.unmatched_count ? ` · ${data.unmatched_count} подій звіту без запуску` : ''))
+    } catch (e) {
+      setToast('Не вдалося оновити продажі: ' + (e as Error).message)
+    } finally {
+      setSalesSync(false)
+    }
+  }
+
+  /** Продаж білетів факт: число + підказка з сеансами звіту; позначка, якщо у звіті інша дата події. */
+  const ticketsCell = (r: Launch) => {
+    if (r.tickets_sold == null) return <span className="muted" title="Події немає у звіті продажів">—</span>
+    const t = r.tickets_detail
+    const tip = [
+      ...(t?.sessions ?? []).map(x => `${x.session}: ${fmtNum(x.qty)} шт (продано ${fmtNum(x.sold)}, у реалізації ${fmtNum(x.reserved)})`),
+      t?.sum ? `Разом: ${fmtNum(Math.round(t.sum))} грн` : null,
+      t?.by === 'moved' ? `Увага: у звіті продажів дата події ${fmtDate(t.report_date)}` : null,
+      r.tickets_synced_at ? `Звіт продажів Karabas на ${fmtDateTime(r.tickets_synced_at)}` : null,
+    ].filter(Boolean).join('\n')
+    return (
+      <span className="tickets" title={tip}>
+        {fmtNum(r.tickets_sold)}
+        {t?.by === 'moved' && <span className="plan-tag warn">{fmtDate(t.report_date, true)}</span>}
+      </span>
+    )
   }
 
   const reportBtn = (r: Launch, labelled?: boolean) => (
@@ -323,6 +367,17 @@ export default function Launches({ rows: allRows, loading, canEdit, update, crea
           )}
           {canEdit && (
             <button
+              className={'btn' + (salesSync ? ' is-busy' : '')}
+              disabled={salesSync}
+              onClick={syncSales}
+              aria-label="Оновити продажі квитків"
+              title={'Підтягнути фактичний продаж квитків (стовпчик «Разом, шт») зі звіту продажів Karabas і прив’язати до запусків за подією, датою й містом' + (lastSales ? `\nОстаннє оновлення: ${fmtDateTime(lastSales)}` : '')}
+            >
+              <Icon name="ticket" className={salesSync ? 'pulse' : undefined} /><span className="hide-sm">{salesSync ? 'Оновлюю продажі…' : 'Оновити продажі'}</span>
+            </button>
+          )}
+          {canEdit && (
+            <button
               className={'btn' + (syncing ? ' is-busy' : '')}
               disabled={syncing}
               onClick={syncSpend}
@@ -402,6 +457,7 @@ export default function Launches({ rows: allRows, loading, canEdit, update, crea
         <span><b>{fmtUsd(sums.daily)}</b> / добу (активні)</span>
         <span><b>{fmtUsd(sums.total)}</b> загальні бюджети</span>
         <span><b>{fmtUsd(Math.round(sums.spent))}</b> витрачено</span>
+        {sums.tickets > 0 && <span title={lastSales ? `Звіт продажів Karabas на ${fmtDateTime(lastSales)}` : undefined}><b>{fmtNum(sums.tickets)}</b> квитків продано</span>}
       </div>
 
       {/* Десктоп: таблиця */}
@@ -422,6 +478,7 @@ export default function Launches({ rows: allRows, loading, canEdit, update, crea
               <Th k="daily_budget" className="num">Добовий</Th>
               <Th k="total_budget" className="num">Загальний</Th>
               <Th k="spent_usd" className="num">Витрачено</Th>
+              <Th k="tickets_sold" className="num th-wrap">Продаж білетів факт</Th>
               <th className="c-check">Запуск</th>
               <th className="c-check">Звіт</th>
               <th className="c-rep" title="Посилання на групу оголошень в Ads Manager">Кабінет</th>
@@ -462,6 +519,7 @@ export default function Launches({ rows: allRows, loading, canEdit, update, crea
                   <td className="num">{r.daily_budget != null ? fmtUsd(r.daily_budget) : r.budget_note ? <span className="muted" title={r.budget_note}>…</span> : '—'}</td>
                   <td className="num">{fmtUsd(r.total_budget)}</td>
                   <td className="num">{fmtUsd(r.spent_usd)}</td>
+                  <td className="num">{ticketsCell(r)}</td>
                   <td className="c-check" onClick={e => e.stopPropagation()}>
                     <input type="checkbox" checked={r.is_launched} disabled={!canEdit} onChange={e => quick(r, { is_launched: e.target.checked })} aria-label="Запуск" />
                   </td>
@@ -512,6 +570,7 @@ export default function Launches({ rows: allRows, loading, canEdit, update, crea
                   {r.daily_budget != null && <>{fmtUsd(r.daily_budget)}<small>/д</small></>}
                   {r.total_budget != null && <> {fmtUsd(r.total_budget)}<small> заг.</small></>}
                   {r.spent_usd != null && <> · {fmtUsd(r.spent_usd)}<small> витр.</small></>}
+                  {r.tickets_sold != null && <> · {fmtNum(r.tickets_sold)}<small> квит.</small></>}
                 </span>
                 <span className="checks" onClick={e => e.stopPropagation()}>
                   <label><input type="checkbox" checked={r.is_launched} disabled={!canEdit} onChange={e => quick(r, { is_launched: e.target.checked })} />Запуск</label>
@@ -564,7 +623,7 @@ export default function Launches({ rows: allRows, loading, canEdit, update, crea
             setEditing(null)
           }}
           onDuplicate={editing === 'new' ? undefined : () => {
-            const { id: _i, row_no: _r, year: _y, created_at: _c, updated_at: _u, adset_id: _a, ads_manager_url: _am, spent_usd: _s, spent_synced_at: _ss, first_impression_date: _f, last_impression_date: _l, adset_end: _ae, meta_status: _m, meta_comment: _mc, meta_ad_link: _ml, ...rest } = editing
+            const { id: _i, row_no: _r, year: _y, created_at: _c, updated_at: _u, adset_id: _a, ads_manager_url: _am, spent_usd: _s, spent_synced_at: _ss, first_impression_date: _f, last_impression_date: _l, adset_end: _ae, tickets_sold: _ts, tickets_detail: _td, tickets_synced_at: _tsa, meta_status: _m, meta_comment: _mc, meta_ad_link: _ml, ...rest } = editing
             setNewSeed({ ...rest, is_launched: false, is_reported: false, status: 'в показе', task_date: todayISO(), source: 'app' })
             setEditing('new')
           }}

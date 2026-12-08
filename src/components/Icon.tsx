@@ -22,6 +22,7 @@ const PATHS = {
   arrowLeft: 'M15 18l-6-6 6-6',
   arrowRight: 'M9 18l6-6-6-6',
   play: 'M7 4l13 8-13 8z',
+  ticket: 'M3 7a2 2 0 0 0 2-2h14a2 2 0 0 0 2 2v3a2 2 0 0 0 0 4v3a2 2 0 0 0-2 2H5a2 2 0 0 0-2-2v-3a2 2 0 0 0 0-4zM14 5v2.5M14 10.75v2.5M14 16.5V19',
   pause: 'M7 4h3v16H7zM14 4h3v16h-3z',
   mail: 'M3 5h18v14H3zM3 6l9 7 9-7',
   key: 'M15.5 7.5a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0zM12 11v10M12 17h3M12 20h2',

@@ -141,6 +141,7 @@ export const ACTIONS: Record<string, { label: string; group: ActionGroup; icon: 
   'launch.delete': { label: 'Видалення запуску', group: 'launches', icon: 'trash' },
   'spend.refresh': { label: 'Оновлення витрат з Meta', group: 'launches', icon: 'refresh' },
   'sheets.sync': { label: 'Синхронізація з таблицями', group: 'launches', icon: 'table' },
+  'sales.sync': { label: 'Оновлення продажів квитків', group: 'launches', icon: 'refresh' },
   'adset.pause': { label: 'Вимкнення групи в Meta', group: 'launches', icon: 'refresh' },
   'adset.activate': { label: 'Увімкнення групи в Meta', group: 'launches', icon: 'refresh' },
   'report.upload': { label: 'Завантаження звіту', group: 'reports', icon: 'upload' },
@@ -251,6 +252,14 @@ export function describe(r: ActivityRow): string | null {
         ...sh.filter(s => !s.ok).map(s => `${s.label}: ${s.error ?? 'помилка'}`),
       ].join(', ')
     }
+    case 'sales.sync':
+      if (d.linked_count === undefined) return null
+      return [
+        `прив’язано ${d.linked_count}`,
+        d.moved_count ? `з іншою датою ${d.moved_count}` : null,
+        d.report_total !== undefined ? `у звіті ${Number(d.report_total).toLocaleString('uk-UA')} шт` : null,
+        d.unmatched_count ? `без запуску ${d.unmatched_count}` : null,
+      ].filter(Boolean).join(', ')
     case 'adset.pause':
     case 'adset.activate':
       return [d.adset_id ? `група ${d.adset_id}` : null, d.from || d.to ? `${d.from ?? '—'} → ${d.to ?? '—'}` : null].filter(Boolean).join(' · ') || null
