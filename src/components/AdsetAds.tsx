@@ -141,7 +141,6 @@ export default function AdsetAds({ data, syncing, error, hasAdset, onRefresh }: 
   hasAdset: boolean
   onRefresh: () => void
 }) {
-  const [showRaw, setShowRaw] = useState(false)
   const ads = data?.ads ?? []
   const live = ads.filter(a => a.effective_status === 'ACTIVE').length
   const set = data?.adset
@@ -171,10 +170,6 @@ export default function AdsetAds({ data, syncing, error, hasAdset, onRefresh }: 
               <Fragment key={k}><dt>{k}</dt><dd>{tidy(v)}</dd></Fragment>
             ))}
           </dl>
-          <button type="button" className="link-btn" onClick={() => setShowRaw(v => !v)} aria-expanded={showRaw}>
-            {showRaw ? 'Сховати' : 'Усі налаштування з Meta (JSON)'} <span aria-hidden>{showRaw ? '▴' : '▾'}</span>
-          </button>
-          {showRaw && <pre className="ad-raw">{JSON.stringify(set.raw, null, 2)}</pre>}
         </details>
       )}
 
