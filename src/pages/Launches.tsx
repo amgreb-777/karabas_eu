@@ -169,7 +169,6 @@ export default function Launches({ rows: allRows, loading, canEdit, update, crea
   const visible = filtered.slice(page * pageSize, page * pageSize + pageSize)
   const sums = useMemo(
     () => ({
-      daily: filtered.reduce((s, r) => s + (r.status === 'в показе' ? r.daily_budget ?? 0 : 0), 0),
       total: filtered.reduce((s, r) => s + (r.total_budget ?? 0), 0),
       spent: filtered.reduce((s, r) => s + (r.spent_usd ?? 0), 0),
       tickets: filtered.reduce((s, r) => s + (r.tickets_sold ?? 0), 0),
@@ -181,7 +180,6 @@ export default function Launches({ rows: allRows, loading, canEdit, update, crea
       })(),
       ticketSpent: filtered.reduce((s, r) => s + (r.tickets_sold ? r.spent_usd ?? 0 : 0), 0),
       active: filtered.filter(r => r.status === 'в показе').length,
-      launched: filtered.filter(r => r.is_launched).length,
       // Витрати проти запланованого бюджету — лише по запусках, де бюджет відомий
       ...filtered.reduce((a, r) => {
         const b = budgetOf(r)
@@ -505,17 +503,9 @@ export default function Launches({ rows: allRows, loading, canEdit, update, crea
       </div>
 
       <div className="stat-tiles" aria-label="Підсумки за відфільтрованими запусками">
-        <div className="stat-tile" title="Скільки запусків зараз у показі серед відфільтрованих">
+        <div className="stat-tile compact" title="Скільки подій зараз у показі (статус «в показі») серед відфільтрованих">
           <span className="st-label">У показі</span>
-          <b className="st-value">{fmtNum(sums.active)} <small>з {fmtNum(filtered.length)}</small></b>
-          <InfoBar ratio={filtered.length ? sums.active / filtered.length : 0} label={`${sums.active} з ${filtered.length} запусків у показі`} />
-          <span className="st-note">{fmtUsd(sums.daily)} / добу</span>
-        </div>
-        <div className="stat-tile" title="Скільки запусків позначено як запущені (галочка «Запуск»)">
-          <span className="st-label">Запущено</span>
-          <b className="st-value">{fmtNum(sums.launched)} <small>з {fmtNum(filtered.length)}</small></b>
-          <InfoBar ratio={filtered.length ? sums.launched / filtered.length : 0} label={`${sums.launched} з ${filtered.length} запущено`} />
-          <span className="st-note">{filtered.length - sums.launched > 0 ? `${fmtNum(filtered.length - sums.launched)} ще не запущено` : 'усі запущено'}</span>
+          <b className="st-value">{fmtNum(sums.active)}</b>
         </div>
         <div className="stat-tile" title={`Фактичні витрати з Meta.\nСмужка — запуски з відомим бюджетом: витрачено ${fmtUsd(Math.round(sums.budgetSpent))} з ${fmtUsd(Math.round(sums.budget))} (загальний бюджет або добовий × дні показів).\nСума загальних бюджетів: ${fmtUsd(sums.total)}`}>
           <span className="st-label">Витрачено</span>
