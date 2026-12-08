@@ -371,7 +371,7 @@ export default function Launches({ rows: allRows, loading, canEdit, update, crea
               disabled={salesSync}
               onClick={syncSales}
               aria-label="Оновити продажі квитків"
-              title={'Підтягнути фактичний продаж квитків (стовпчик «Разом, шт») зі звіту продажів Karabas і прив’язати до запусків за подією, датою й містом' + (lastSales ? `\nОстаннє оновлення: ${fmtDateTime(lastSales)}` : '')}
+              title={'Підтягнути фактичний продаж квитків (стовпчик «Разом, шт») з усіх підключених звітів продажів Karabas і прив’язати до запусків за подією, датою й містом' + (lastSales ? `\nОстаннє оновлення: ${fmtDateTime(lastSales)}` : '')}
             >
               <Icon name="ticket" className={salesSync ? 'pulse' : undefined} /><span className="hide-sm">{salesSync ? 'Оновлюю продажі…' : 'Оновити продажі'}</span>
             </button>
