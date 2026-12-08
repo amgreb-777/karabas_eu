@@ -63,6 +63,8 @@ function datum(key: string, label: string, hint: string, cell: Map<string, Recor
   }
   return { key, label, hint, values, total: f === 'spend' ? Math.round(total) : total }
 }
+/** 9,11 M / 383 604 — у плитках скорочуємо лише від мільйона. */
+const big = (n: number) => (n >= 1e6 ? `${(n / 1e6).toLocaleString('uk-UA', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} M` : fmtNum(n))
 const sum = (rows: AccountSpend[], f: Metric, id?: string) => rows.filter(r => !id || r.account_id === id).reduce((s, r) => s + Number(r[f] ?? 0), 0)
 
 const MONTHS_GEN = ['січня', 'лютого', 'березня', 'квітня', 'травня', 'червня', 'липня', 'серпня', 'вересня', 'жовтня', 'листопада', 'грудня']
@@ -201,6 +203,10 @@ export default function DailySpend({ onPeriodChange }: { onPeriodChange?: (perio
       bySlot.set(k, v)
     }
     const totalsAll = Object.fromEntries(METRICS.map(f => [f, sum(rows, f)])) as Totals
+    // Плитки «Покази» і «Кліки»: лише завершені дні (сьогоднішній неповний не враховуємо) і середнє за день
+    const doneRows = rows.filter(r => r.day < today)
+    const doneDaysN = new Set(doneRows.map(r => r.day)).size
+    const volume = { impressions: sum(doneRows, 'impressions'), link_clicks: sum(doneRows, 'link_clicks'), days: doneDaysN }
 
     // Прогноз: витрачено за завершені дні + темп останнього повного тижня × дні, що лишились (разом із сьогоднішнім)
     let forecast: null | { value: number; done: number; doneDays: number; partial: number; left: number; perDay: number; from: string; to: string } = null
@@ -227,6 +233,7 @@ export default function DailySpend({ onPeriodChange }: { onPeriodChange?: (perio
 
     return {
       rates: rates(totalsAll, [...bySlot.values()]),
+      volume,
       forecast,
       actual,
       series,
@@ -259,6 +266,7 @@ export default function DailySpend({ onPeriodChange }: { onPeriodChange?: (perio
   const cpc = (sp: number, cl: number) => (cl ? fmtUsd(Math.round((sp / cl) * 100) / 100) : '—')
 
   const rt = view.rates
+  const vol = view.volume
   const fc = view.forecast
   const act = view.actual
   const fcName = isYear(period) ? `${period} року` : MONTHS_GEN[Number(period.slice(5, 7)) - 1]
@@ -295,6 +303,16 @@ export default function DailySpend({ onPeriodChange }: { onPeriodChange?: (perio
     </div>
 
     <section className="kpis ds-kpis" aria-label={`Ефективність за ${name.toLowerCase()}, ${scope}`}>
+      <div className="kpi card">
+        <span className="kpi-label">Покази</span>
+        <span className="kpi-value">{ready ? big(vol.impressions) : '…'}</span>
+        <span className="kpi-sub">{ready && vol.days ? `${fmtNum(Math.round(vol.impressions / vol.days))} / день · ${fmtNum(vol.days)} ${plural(vol.days, 'день', 'дні', 'днів')}` : '\u00a0'}</span>
+      </div>
+      <div className="kpi card">
+        <span className="kpi-label">Кліки <span className="muted">· за посиланням</span></span>
+        <span className="kpi-value">{ready ? big(vol.link_clicks) : '…'}</span>
+        <span className="kpi-sub">{ready && vol.days ? `${fmtNum(Math.round(vol.link_clicks / vol.days))} / день · ${fmtNum(vol.days)} ${plural(vol.days, 'день', 'дні', 'днів')}` : '\u00a0'}</span>
+      </div>
       <div className="kpi card">
         <span className="kpi-label">CTR <span className="muted">· кліки / покази</span></span>
         <span className="kpi-value">{ready && rt.ctr.value !== null ? pct2(rt.ctr.value) : '…'}</span>
