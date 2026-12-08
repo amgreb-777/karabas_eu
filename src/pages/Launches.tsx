@@ -121,6 +121,11 @@ export default function Launches({ rows: allRows, loading, canEdit, update, crea
     if (startMonth && !startMonths.includes(startMonth)) setStartMonth('')
   }, [loading, typeOptions, cityOptions, months, startMonths, type, city, month, startMonth])
   const today = todayISO()
+  /** Активний запуск — зелена смужка; подія сьогодні — жовтий фон; подія минула — затемнено. */
+  const rowCls = (r: Launch) => [
+    r.status === 'в показе' && 'is-active',
+    r.event_date === today ? 'is-today' : r.event_date && r.event_date < today ? 'is-past' : '',
+  ].filter(Boolean).join(' ')
 
   const filtered = useMemo(() => {
     const needle = q.trim().toLowerCase()
@@ -427,7 +432,7 @@ export default function Launches({ rows: allRows, loading, canEdit, update, crea
             {visible.map(r => {
               const d = daysUntil(r.event_date)
               return (
-                <tr key={r.id} onClick={() => setEditing(r)} className={r.status === 'в показе' ? 'is-active' : ''}>
+                <tr key={r.id} onClick={() => setEditing(r)} className={rowCls(r)}>
                   <td className="c-no muted">
                     {hasCard(r)
                       ? <a className="no-link" href={cardHref(r.id)} onClick={e => e.stopPropagation()} title="Відкрити картку запуску">{launchNo(r)}</a>
@@ -480,7 +485,7 @@ export default function Launches({ rows: allRows, loading, canEdit, update, crea
         {visible.map(r => {
           const d = daysUntil(r.event_date)
           return (
-            <li key={r.id} className={'lcard card' + (r.status === 'в показе' ? ' is-active' : '')} onClick={() => setEditing(r)}>
+            <li key={r.id} className={'lcard card ' + rowCls(r)} onClick={() => setEditing(r)}>
               <div className="lcard-top">
                 <span className="muted small">
                   {hasCard(r)

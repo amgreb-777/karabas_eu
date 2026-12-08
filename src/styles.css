@@ -410,6 +410,12 @@ th.num .th-btn { justify-content: flex-end; }
 .grid-table tbody tr { cursor: pointer; }
 .grid-table tbody tr:hover td { background: var(--surface-2); }
 .grid-table tbody tr.is-active td:first-child { box-shadow: inset 3px 0 0 var(--good); }
+/* Подія сьогодні — жовтий відтінок; подія минула — затемнений рядок */
+.grid-table tbody tr.is-today td { background: var(--warning-bg); }
+.grid-table tbody tr.is-today:hover td { background: color-mix(in srgb, var(--warning) 22%, var(--warning-bg)); }
+.grid-table tbody tr.is-past td { background: color-mix(in srgb, var(--text) 7%, var(--surface)); color: var(--text-2); }
+.grid-table tbody tr.is-past td > * { opacity: .72; }
+.grid-table tbody tr.is-past:hover td { background: color-mix(in srgb, var(--text) 11%, var(--surface)); }
 .num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .c-no { width: 56px; }
 .c-check { text-align: center; width: 64px; }
@@ -535,6 +541,9 @@ legend { font-weight: 650; font-size: 13px; text-transform: uppercase; letter-sp
   .cards { display: flex; flex-direction: column; gap: 10px; list-style: none; margin: 0; padding: 0; }
   .lcard { display: flex; flex-direction: column; gap: 6px; cursor: pointer; }
   .lcard.is-active { border-left: 3px solid var(--good); }
+  .lcard.is-today { background: var(--warning-bg); }
+  .lcard.is-past { background: color-mix(in srgb, var(--text) 7%, var(--surface)); color: var(--text-2); }
+  .lcard.is-past > * { opacity: .72; }
   .lcard-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
   .lcard-top .muted { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .lcard-title { font-size: 15.5px; line-height: 1.3; }
