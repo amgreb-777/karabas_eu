@@ -180,6 +180,7 @@ export default function App() {
                   else window.location.hash = 'launches'
                 }}
                 onEdit={id => { setIntent({ openId: id }); window.location.hash = 'launches' }}
+                onChanged={data.reload}
               />
             )}
             {/* Список лишається змонтованим під карткою, щоб не губити фільтри */}

@@ -82,6 +82,14 @@ export function useLaunchCard(launch: Launch | undefined) {
     }
   }, [id, loadStats])
 
+  /** Вимкнути (PAUSED) або увімкнути (ACTIVE) групу оголошень у Meta. Повертає новий статус Meta. */
+  const setAdsetStatus = useCallback(async (status: 'PAUSED' | 'ACTIVE') => {
+    if (!id) return null
+    const res = await invoke('adset-status', { launch_id: id, status })
+    await loadStats()
+    return (res?.adset_status as string | null) ?? null
+  }, [id, loadStats])
+
   useEffect(() => {
     if (!id) return
     let alive = true
@@ -97,7 +105,7 @@ export function useLaunchCard(launch: Launch | undefined) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id])
 
-  return { stats, daily, loaded, syncing, statsErr, refreshStats }
+  return { stats, daily, loaded, syncing, statsErr, refreshStats, setAdsetStatus }
 }
 
 /** Рядки без показів на краях (Meta інколи повертає нулі після зупинки) відкидаємо. */

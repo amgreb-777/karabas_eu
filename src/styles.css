@@ -757,6 +757,8 @@ a.no-link:hover { border-bottom-style: solid; }
 .lc-sub { display: flex; align-items: center; gap: 8px 14px; flex-wrap: wrap; color: var(--text-2); }
 .lc-sub > span:first-child { display: inline-flex; gap: 6px; align-items: center; color: var(--text); font-weight: 600; }
 .lc-sub .pill { cursor: default; }
+.lc-sub .lc-adset-btn { height: 28px; gap: 6px; }
+.lc-sub .lc-adset-btn.danger { border-color: color-mix(in srgb, var(--critical) 35%, var(--border)); }
 
 .lc-timeline { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); padding: 18px 16px 16px; position: relative; }
 .lc-tl { display: flex; flex-direction: column; gap: 3px; position: relative; padding-top: 22px; min-width: 0; }
@@ -814,6 +816,7 @@ a.no-link:hover { border-bottom-style: solid; }
 
 /* Витрати по днях */
 .ds-head { align-items: center; }
+.page-head .ds-month { margin-left: auto; }
 .ds-month { display: inline-flex; align-items: center; gap: 6px; }
 .ds-month select { height: 32px; font-size: 13px; min-width: 150px; }
 .ds-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
@@ -862,7 +865,7 @@ a.no-link:hover { border-bottom-style: solid; }
   .ds-controls select.ds-cmp { width: 100%; min-width: 0; }
   .ds-acc { width: 100%; }
   .ds-acc button { flex: 1; padding: 5px 4px; }
-  .ds-controls .ds-month select { flex: 1; min-width: 0; width: auto; }
+  .ds-month select { flex: 1; min-width: 0; width: auto; }
 }
 
 /* Тижні × тип бюджету (вкладка «Динаміка») */

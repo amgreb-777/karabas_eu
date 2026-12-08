@@ -28,13 +28,20 @@ interface Props {
   canEdit: boolean
   onBack: () => void
   onEdit: (id: number) => void
+  /** Після зміни статусу групи в Meta — перечитати запуски (колонка «Статус групи в Meta»). */
+  onChanged?: () => void
 }
 
+/** Групу можна вимкнути, поки вона крутиться (або чекає на перевірку чи зупинена кампанією). */
+const CAN_PAUSE = new Set(['ACTIVE', 'IN_PROCESS', 'PENDING_REVIEW', 'WITH_ISSUES', 'CAMPAIGN_PAUSED'])
+const CAN_RESUME = new Set(['PAUSED', 'ADSET_PAUSED'])
+
 /** Картка запуску: усі дані події, статистика з Meta по днях. */
-export default function LaunchCard({ launch, loading, reports, canEdit, onBack, onEdit }: Props) {
+export default function LaunchCard({ launch, loading, reports, canEdit, onBack, onEdit, onChanged }: Props) {
   const card = useLaunchCard(launch)
   const [showTable, setShowTable] = useState(false)
   const [toast, setToast] = useState<string | null>(null)
+  const [switching, setSwitching] = useState(false)
 
   const series = useMemo(() => fillDays(card.daily), [card.daily])
   const chart = useMemo(() => series.map(d => ({
@@ -65,6 +72,27 @@ export default function LaunchCard({ launch, loading, reports, canEdit, onBack, 
   const firstDay = series[0]?.day ?? l.first_impression_date
   const lastDay = series[series.length - 1]?.day ?? l.last_impression_date
 
+  const st = s?.adset_status ?? null
+  const toggle: 'PAUSED' | 'ACTIVE' | null = !canEdit || !l.adset_id || !st ? null : CAN_PAUSE.has(st) ? 'PAUSED' : CAN_RESUME.has(st) ? 'ACTIVE' : null
+  const switchAdset = async () => {
+    if (!toggle) return
+    const name = s?.adset_name ? `«${s.adset_name}»` : l.adset_id
+    const ask = toggle === 'PAUSED'
+      ? `Вимкнути групу оголошень ${name} у Meta? Реклама перестане показуватися.`
+      : `Увімкнути групу оголошень ${name} у Meta? Реклама знову почне показуватися й витрачати бюджет.`
+    if (!confirm(ask)) return
+    setSwitching(true)
+    try {
+      const now = await card.setAdsetStatus(toggle)
+      setToast(toggle === 'PAUSED' ? `Групу вимкнено · Meta: ${META_STATUS[now ?? ''] ?? now?.toLowerCase() ?? '—'}` : `Групу увімкнено · Meta: ${META_STATUS[now ?? ''] ?? now?.toLowerCase() ?? '—'}`)
+      onChanged?.()
+    } catch (e) {
+      setToast(`Не вдалося: ${(e as Error).message}`)
+    } finally {
+      setSwitching(false)
+    }
+  }
+
   const timeline: { label: string; date: string | null; note?: string; tone?: string }[] = [
     { label: 'Задача на запуск', date: l.task_date },
     { label: 'Старт РК', date: l.start_date },
@@ -91,7 +119,14 @@ export default function LaunchCard({ launch, loading, reports, canEdit, onBack, 
           <span><Icon name="calendar" size={15} />{l.event_date ? `${weekday(l.event_date)}, ${fmtDate(l.event_date)}` : '—'}</span>
           {l.city && <span>{l.city}</span>}
           <span className={'pill ' + (l.status === 'в показе' ? 'pill-on' : 'pill-off')}>{l.status}</span>
-          {s?.adset_status && <span className="muted small">Meta: {META_STATUS[s.adset_status] ?? s.adset_status.toLowerCase()}</span>}
+          {st && <span className="muted small">Meta: {META_STATUS[st] ?? st.toLowerCase()}</span>}
+          {toggle && (
+            <button type="button" className={'btn small lc-adset-btn' + (toggle === 'PAUSED' ? ' danger' : '')} onClick={switchAdset} disabled={switching || card.syncing}
+              title={toggle === 'PAUSED' ? 'Зупинити покази цієї групи оголошень у Meta' : 'Відновити покази цієї групи оголошень у Meta'}>
+              <Icon name={switching ? 'refresh' : toggle === 'PAUSED' ? 'pause' : 'play'} size={14} className={switching ? 'spin' : undefined} />
+              {switching ? (toggle === 'PAUSED' ? 'Вимикаю…' : 'Вмикаю…') : toggle === 'PAUSED' ? 'Вимкнути адсет' : 'Увімкнути адсет'}
+            </button>
+          )}
         </div>
       </header>
 
