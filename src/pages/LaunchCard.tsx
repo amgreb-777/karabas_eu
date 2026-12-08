@@ -3,14 +3,12 @@ import type { Launch } from '../types'
 import type { ReportsApi } from '../lib/useReports'
 import { downloadReport, openReport, uniqueLabel } from '../lib/useReports'
 import { adsManagerUrl, daysUntil, fmtDate, fmtDateTime, fmtNum, fmtUsd, fmtUsdCents, launchNo, needsReport, TEATR_SOURCE } from '../lib/format'
-import { fillDays, useLaunchCard, type CompetitorAd } from '../lib/launchCard'
+import { fillDays, useLaunchCard } from '../lib/launchCard'
 import { ColumnChart } from '../components/Charts'
 import { Icon } from '../components/Icon'
 
 const WEEKDAY = new Intl.DateTimeFormat('uk-UA', { weekday: 'short', timeZone: 'UTC' })
 const weekday = (iso: string) => WEEKDAY.format(new Date(iso.slice(0, 10) + 'T00:00:00Z'))
-const isoDay = (ts: string | null) => (ts ? new Date(ts).toLocaleDateString('sv-SE', { timeZone: 'Europe/Kyiv' }) : null)
-const diffDays = (a: string, b: string) => Math.round((Date.parse(b) - Date.parse(a)) / 86_400_000)
 
 function plural(n: number, [one, few, many]: [string, string, string]) {
   const m10 = n % 10, m100 = n % 100
@@ -32,12 +30,10 @@ interface Props {
   onEdit: (id: number) => void
 }
 
-/** Картка запуску: усі дані події, статистика з Meta по днях і реклама конкурентів з бібліотеки реклами. */
+/** Картка запуску: усі дані події, статистика з Meta по днях. */
 export default function LaunchCard({ launch, loading, reports, canEdit, onBack, onEdit }: Props) {
   const card = useLaunchCard(launch)
-  const [query, setQuery] = useState<string | null>(null)
   const [showTable, setShowTable] = useState(false)
-  const [onlyDate, setOnlyDate] = useState(true)
   const [toast, setToast] = useState<string | null>(null)
 
   const series = useMemo(() => fillDays(card.daily), [card.daily])
@@ -68,17 +64,6 @@ export default function LaunchCard({ launch, loading, reports, canEdit, onBack, 
   const reps = reports.byLaunch.get(l.id) ?? []
   const firstDay = series[0]?.day ?? l.first_impression_date
   const lastDay = series[series.length - 1]?.day ?? l.last_impression_date
-
-  // Конкуренти: за замовчуванням — ті, що згадують дату концерту
-  const datedAds = card.ads.filter(a => a.date_match)
-  const useDated = onlyDate && datedAds.length > 0
-  const shownAds = useDated ? datedAds : card.ads
-  const groups = groupAds(shownAds)
-  const ourStart = firstDay ?? l.start_date
-  const compStarts = shownAds.map(a => isoDay(a.start_time)).filter(Boolean).sort() as string[]
-  const firstComp = compStarts[0] ?? null
-  const compPages = new Set(shownAds.map(a => a.page_name ?? a.page_id)).size
-  const stillRunning = groups.filter(g => !g.stop).length
 
   const timeline: { label: string; date: string | null; note?: string; tone?: string }[] = [
     { label: 'Задача на запуск', date: l.task_date },
@@ -192,62 +177,6 @@ export default function LaunchCard({ launch, loading, reports, canEdit, onBack, 
         )}
       </section>
 
-      <section className="card lc-section">
-        <div className="lc-sec-head">
-          <div>
-            <h2>Конкуренти в бібліотеці реклами</h2>
-            <p className="muted small">Оголошення інших сторінок з показами в Україні за пів року до події. Сторінки Karabas не враховуються.</p>
-          </div>
-        </div>
-        <form className="lc-search" onSubmit={e => { e.preventDefault(); card.runSearch((query ?? card.search?.query ?? '').trim() || undefined) }}>
-          <label className="search">
-            <Icon name="search" size={16} />
-            <input
-              type="search"
-              value={query ?? card.search?.query ?? ''}
-              placeholder="Назва події або артиста"
-              onChange={e => setQuery(e.target.value)}
-              aria-label="Пошук у бібліотеці реклами"
-            />
-          </label>
-          <button className="btn" type="submit" disabled={card.searching}>
-            <Icon name="refresh" className={card.searching ? 'spin' : undefined} />{card.searching ? 'Шукаю…' : 'Шукати'}
-          </button>
-        </form>
-        {(card.searchErr || card.search?.error) && <div className="notice err">{card.searchErr ?? card.search?.error}</div>}
-
-        {card.search && !card.search.error && (
-          card.ads.length ? (
-            <>
-              <div className="lc-comp-sum">
-                <div><span>{useDated ? 'З датою нашого концерту' : 'Оголошень інших сторінок'}</span><b>{fmtNum(groups.length)}</b>
-                  <small>{compPages} {plural(compPages, ['сторінка', 'сторінки', 'сторінок'])}{stillRunning ? ` · ${stillRunning} ще крутиться` : ''}</small></div>
-                <div><span>Перший старт конкурента</span><b>{firstComp ? fmtDate(firstComp) : '—'}</b>
-                  <small>{firstComp && ourStart ? compareStart(diffDays(ourStart, firstComp)) : ' '}</small></div>
-                <div><span>Наш перший показ</span><b>{ourStart ? fmtDate(ourStart) : '—'}</b><small>{lastDay ? `останній ${fmtDate(lastDay)}` : ' '}</small></div>
-              </div>
-              {!datedAds.length && l.event_date && (
-                <p className="muted small lc-foot">
-                  Жодне оголошення не згадує дату {fmtDate(l.event_date, true)} — найімовірніше, це та сама подія в інших містах чи датах.
-                </p>
-              )}
-              {datedAds.length > 0 && datedAds.length < card.ads.length && (
-                <div className="seg lc-seg" role="group" aria-label="Які оголошення показати">
-                  <button className={onlyDate ? 'on' : ''} onClick={() => setOnlyDate(true)}>З датою концерту ({groupAds(datedAds).length})</button>
-                  <button className={!onlyDate ? 'on' : ''} onClick={() => setOnlyDate(false)}>Усі знайдені ({groupAds(card.ads).length})</button>
-                </div>
-              )}
-              <ul className="lc-ads">
-                {groups.map(g => <CompetitorRow key={g.key} g={g} />)}
-              </ul>
-            </>
-          ) : (
-            <p className="muted">За запитом «{card.search.query}» оголошень інших сторінок про цю подію не знайдено. Спробуйте коротший запит, наприклад лише ім’я артиста.</p>
-          )
-        )}
-        {card.search && <p className="muted small lc-foot">Пошук «{card.search.query}» · {fmtDateTime(card.search.searched_at)} · {fmtNum(card.search.found)} {plural(card.search.found, ['оголошення', 'оголошення', 'оголошень'])} інших сторінок · однакові креативи об’єднано</p>}
-      </section>
-
       <div className="lc-grid">
         <section className="card lc-section">
           <h2>Дані запуску</h2>
@@ -306,11 +235,6 @@ export default function LaunchCard({ launch, loading, reports, canEdit, onBack, 
   )
 }
 
-function compareStart(d: number) {
-  if (d === 0) return 'того ж дня, що й ми'
-  return d < 0 ? `на ${days(-d)} раніше за нас` : `на ${days(d)} пізніше за нас`
-}
-
 function Kpi({ label, value, sub, accent }: { label: string; value: string; sub?: string; accent?: boolean }) {
   return (
     <div className={'card kpi' + (accent ? ' accent' : '')}>
@@ -329,63 +253,5 @@ function Field({ k, v, link, mono }: { k: string; v: string | null | undefined; 
         {!v ? <span className="muted">—</span> : link && /^https?:\/\//.test(v) ? <a href={v} target="_blank" rel="noreferrer">{v}</a> : v}
       </dd>
     </>
-  )
-}
-
-interface AdGroup {
-  key: string
-  ad: CompetitorAd
-  count: number
-  start: string | null
-  stop: string | null
-  dateMatch: boolean
-  cityMatch: boolean
-}
-
-/** Однаковий креатив однієї сторінки часто запущено кількома оголошеннями — показуємо його одним рядком. */
-function groupAds(ads: CompetitorAd[]): AdGroup[] {
-  const map = new Map<string, AdGroup>()
-  for (const a of ads) {
-    const key = [a.page_id ?? a.page_name, a.title ?? '', (a.body ?? '').slice(0, 200)].join('|')
-    const start = isoDay(a.start_time)
-    const stop = a.stop_time ? isoDay(a.stop_time) : null
-    const g = map.get(key)
-    if (!g) {
-      map.set(key, { key, ad: a, count: 1, start, stop, dateMatch: a.date_match, cityMatch: a.city_match })
-      continue
-    }
-    g.count++
-    if (start && (!g.start || start < g.start)) g.start = start
-    // Фініш групи — найпізніший; якщо хоч одне ще активне, то «досі крутиться»
-    g.stop = g.stop === null || stop === null ? null : stop > g.stop ? stop : g.stop
-    g.dateMatch ||= a.date_match
-    g.cityMatch ||= a.city_match
-  }
-  return [...map.values()].sort((a, b) => (a.start ?? '').localeCompare(b.start ?? ''))
-}
-
-function CompetitorRow({ g }: { g: AdGroup }) {
-  const a = g.ad
-  const ran = g.start ? diffDays(g.start, g.stop ?? new Date().toISOString().slice(0, 10)) + 1 : null
-  return (
-    <li className="lc-ad">
-      <div className="lc-ad-main">
-        <b>{a.page_name ?? 'Сторінка'}</b>
-        {a.title && <span className="lc-ad-title">{a.title}</span>}
-        {a.body && <span className="muted small lc-ad-body">{a.body}</span>}
-        <span className="lc-badges">
-          {g.dateMatch && <span className="lc-badge good">дата концерту</span>}
-          {g.cityMatch && <span className="lc-badge">місто</span>}
-          {g.count > 1 && <span className="lc-badge">{g.count} {plural(g.count, ['оголошення', 'оголошення', 'оголошень'])}</span>}
-          {a.platforms?.length ? <span className="muted small">{a.platforms.map(p => p.toLowerCase().replace('_', ' ')).join(', ')}</span> : null}
-        </span>
-      </div>
-      <div className="lc-ad-dates">
-        <span><small>Старт</small>{g.start ? fmtDate(g.start) : '—'}</span>
-        <span><small>Фініш</small>{g.stop ? fmtDate(g.stop) : <i className="lc-live">досі крутиться</i>}</span>
-        {ran !== null && <span className="muted small">{days(ran)}</span>}
-        {a.snapshot_url && <a className="link-btn small" href={a.snapshot_url} target="_blank" rel="noreferrer">У бібліотеці <Icon name="external" size={12} /></a>}
-      </div>
-    </li>
   )
 }

@@ -71,6 +71,30 @@ export interface SpendReport {
   synced_at: string
 }
 
+/** Підсумок по одній таблиці під час синхронізації. */
+export interface SyncSheet {
+  key: 'main' | 'teatr'
+  label: string
+  url: string
+  ok: boolean
+  error: string | null
+  rows?: number
+  last_row?: number
+  added: number
+  filled: number
+  duplicates?: number
+}
+export interface SyncFilled extends LaunchSnap { id: number; fields: string[] }
+/** Звіт синхронізації з робочими таблицями (відповідь sync-sheets і запис у журналі). */
+export interface SyncReport {
+  sheets: SyncSheet[]
+  added: LaunchSnap[]
+  filled: SyncFilled[]
+  added_count?: number
+  filled_count?: number
+  synced_at: string
+}
+
 export interface ActivityDetails {
   launch?: LaunchSnap
   changes?: Record<string, { from: unknown; to: unknown }> | SpendChange[]
@@ -116,6 +140,7 @@ export const ACTIONS: Record<string, { label: string; group: ActionGroup; icon: 
   'launch.update': { label: 'Зміна запуску', group: 'launches', icon: 'table' },
   'launch.delete': { label: 'Видалення запуску', group: 'launches', icon: 'trash' },
   'spend.refresh': { label: 'Оновлення витрат з Meta', group: 'launches', icon: 'refresh' },
+  'sheets.sync': { label: 'Синхронізація з таблицями', group: 'launches', icon: 'table' },
   'report.upload': { label: 'Завантаження звіту', group: 'reports', icon: 'upload' },
   'report.delete': { label: 'Видалення звіту', group: 'reports', icon: 'trash' },
   'report.download': { label: 'Скачування звіту', group: 'reports', icon: 'download' },
@@ -215,6 +240,15 @@ export function describe(r: ActivityRow): string | null {
         d.dates_updated ? `дат показів ${d.dates_updated}` : null,
         d.failed ? `не знайдено груп: ${d.failed}` : null,
       ].filter(Boolean).join(', ')
+    case 'sheets.sync': {
+      const sh = (d.sheets ?? []) as SyncSheet[]
+      if (!sh.length) return null
+      return [
+        `додано ${d.added_count ?? 0}`,
+        `доповнено ${d.filled_count ?? 0}`,
+        ...sh.filter(s => !s.ok).map(s => `${s.label}: ${s.error ?? 'помилка'}`),
+      ].join(', ')
+    }
     case 'member.create':
       return `${d.full_name ? d.full_name + ' · ' : ''}${d.email ?? ''} · ${roleName(d.role)}`
     case 'member.role':

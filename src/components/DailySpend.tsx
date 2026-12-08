@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { StackedColumnChart, type StackDatum, type StackSeries } from './Charts'
 import { Icon } from './Icon'
 import { fmtNum, fmtUsd, fmtUsdCents, monthLabel } from '../lib/format'
@@ -100,13 +100,14 @@ const ACC_VIEWS: { id: AccView; label: string; title: string }[] = [
 ]
 
 /** Витрати Meta з обох кабінетів по днях місяця або по місяцях року, з порівнянням з іншим періодом. */
-export default function DailySpend() {
+export default function DailySpend({ onPeriodChange }: { onPeriodChange?: (period: string) => void } = {}) {
   const today = kyivDay()
   const curMonth = today.slice(0, 7)
   const curYear = today.slice(0, 4)
   const [period, setPeriod] = useState(curMonth) // за замовчуванням — поточний місяць
   const [cmpSel, setCmp] = useState<string>('') // період для порівняння ('' — без порівняння)
   const [acc, setAcc] = useState<AccView>('all')
+  useEffect(() => onPeriodChange?.(period), [period, onPeriodChange])
   // У режимі «кабінети поруч» порівняння періодів вимкнене: інакше 4 стовпчики на день
   const cmp = acc === 'cmp' ? '' : cmpSel
   const ids: string[] = acc === 'all' || acc === 'cmp' ? [...ACCOUNT_ORDER] : [acc]
