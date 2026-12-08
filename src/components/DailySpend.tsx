@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { StackedColumnChart, type StackDatum, type StackSeries } from './Charts'
 import { Icon } from './Icon'
-import { fmtNum, fmtUsd, fmtUsdCents, monthLabel } from '../lib/format'
+import { fmtDateTime, fmtNum, fmtUsd, fmtUsdCents, monthLabel } from '../lib/format'
 import { ACCOUNT_ORDER, kyivDay, useDailySpend, type AccountSpend } from '../lib/accountSpend'
 
 const COLORS = ['var(--acc-1)', 'var(--acc-2)']
@@ -221,9 +221,14 @@ export default function DailySpend({ onPeriodChange }: { onPeriodChange?: (perio
       forecast = { value: done + perDay * left, done, doneDays, partial, left, perDay, from, to }
     }
 
+    // Фактичні витрати за період (разом із неповним сьогоднішнім днем) і час останнього оновлення з Meta
+    const synced = rows.reduce<string | null>((m, r) => (r.synced_at && (!m || r.synced_at > m) ? r.synced_at : m), null)
+    const actual = main.rows ? { spend: sum(rows, 'spend'), today: rows.filter(r => r.day === today).reduce((s2, r) => s2 + Number(r.spend), 0), synced } : null
+
     return {
       rates: rates(totalsAll, [...bySlot.values()]),
       forecast,
+      actual,
       series,
       charts,
       running,
@@ -255,6 +260,7 @@ export default function DailySpend({ onPeriodChange }: { onPeriodChange?: (perio
 
   const rt = view.rates
   const fc = view.forecast
+  const act = view.actual
   const fcName = isYear(period) ? `${period} року` : MONTHS_GEN[Number(period.slice(5, 7)) - 1]
   const rangeText = (r: readonly [number, number] | null, fmt: (n: number) => string) =>
     r ? `${fmt(r[0])} → ${fmt(r[1])} ${isYear(period) ? 'по місяцях' : 'по днях'}` : '\u00a0'
@@ -262,6 +268,32 @@ export default function DailySpend({ onPeriodChange }: { onPeriodChange?: (perio
 
   return (
     <>
+    <div className={'ds-top' + (view.running ? '' : ' solo')}>
+      <section className="card ds-actual" aria-live="polite">
+        <span className="ds-fc-label">Фактичні витрати за {isYear(period) ? `${period} рік` : MONTHS_NOM[Number(period.slice(5, 7)) - 1]}</span>
+        <span className="ds-fc-value">{act ? usdC(act.spend) : '…'}</span>
+        <span className="ds-act-sync"><Icon name="refresh" size={13} />{act?.synced ? `оновлено ${fmtDateTime(act.synced)}` : 'оновлюю…'}</span>
+        <span className="muted small">{scope}{act && act.today > 0 && view.running ? ` · сьогодні ${usdC(act.today)}` : ''}</span>
+      </section>
+      {view.running && (
+        <section className="card ds-forecast" aria-live="polite">
+          <div className="ds-fc-main">
+            <span className="ds-fc-label">Прогноз на кінець {fcName}</span>
+            <span className="ds-fc-value">{fc ? `≈ ${usd0(Math.round(fc.value))}` : '…'}</span>
+            <span className="muted small">{scope}</span>
+          </div>
+          {fc && (
+            <p className="ds-fc-text">
+              {fc.doneDays > 0 ? <>За {fmtNum(fc.doneDays)} {plural(fc.doneDays, 'день', 'дні', 'днів')}, що завершилися, витрачено <b>{usdC(fc.done)}</b></> : <>Перший день періоду</>}
+              {fc.partial > 0 && <> (плюс {usdC(fc.partial)} за неповний {Number(today.slice(8, 10))} {MONTHS_GEN[Number(today.slice(5, 7)) - 1]})</>}.{' '}
+              Попереду ще <b>{fmtNum(fc.left)} {plural(fc.left, 'день', 'дні', 'днів')}</b>. При темпі останнього повного тижня ({dm(fc.from)}–{dm(fc.to)}) — <b>{usd0(Math.round(fc.perDay))} на добу</b>{' '}
+              — {isYear(period) ? `${period} рік` : MONTHS_NOM[Number(period.slice(5, 7)) - 1]} закриється приблизно на <b>{usd0(Math.round(fc.value))}</b>.
+            </p>
+          )}
+        </section>
+      )}
+    </div>
+
     <section className="kpis ds-kpis" aria-label={`Ефективність за ${name.toLowerCase()}, ${scope}`}>
       <div className="kpi card">
         <span className="kpi-label">CTR <span className="muted">· кліки / покази</span></span>
@@ -280,23 +312,6 @@ export default function DailySpend({ onPeriodChange }: { onPeriodChange?: (perio
       </div>
     </section>
 
-    {view.running && (
-      <section className="card ds-forecast" aria-live="polite">
-        <div className="ds-fc-main">
-          <span className="ds-fc-label">Прогноз на кінець {fcName}</span>
-          <span className="ds-fc-value">{fc ? `≈ ${usd0(Math.round(fc.value))}` : '…'}</span>
-          <span className="muted small">{scope}</span>
-        </div>
-        {fc && (
-          <p className="ds-fc-text">
-            {fc.doneDays > 0 ? <>За {fmtNum(fc.doneDays)} {plural(fc.doneDays, 'день', 'дні', 'днів')}, що завершилися, витрачено <b>{usdC(fc.done)}</b></> : <>Перший день періоду</>}
-            {fc.partial > 0 && <> (плюс {usdC(fc.partial)} за неповний {Number(today.slice(8, 10))} {MONTHS_GEN[Number(today.slice(5, 7)) - 1]})</>}.{' '}
-            Попереду ще <b>{fmtNum(fc.left)} {plural(fc.left, 'день', 'дні', 'днів')}</b>. При темпі останнього повного тижня ({dm(fc.from)}–{dm(fc.to)}) — <b>{usd0(Math.round(fc.perDay))} на добу</b>{' '}
-            — {isYear(period) ? `${period} рік` : MONTHS_NOM[Number(period.slice(5, 7)) - 1]} закриється приблизно на <b>{usd0(Math.round(fc.value))}</b>.
-          </p>
-        )}
-      </section>
-    )}
 
     <section className="card">
       <div className="card-head ds-head">
