@@ -1,13 +1,17 @@
 import { useEffect } from 'react'
 import { fmtDate, fmtDateTime, fmtNum, fmtUsd, fmtUsdCents, launchNo } from '../lib/format'
-import type { SpendChange, SpendReport } from '../lib/activity'
+import type { SpendChange, SpendReport, StatusChange } from '../lib/activity'
 import { Icon } from './Icon'
 
 const SHOWN = 30
+const STATUS_SHOWN = 15
+
+/** «Стоп (Статус показа: Завершена)» → «Завершена». */
+const shortStatus = (s: string | null) => (s ? s.replace(/^(?:Стоп|Активна) \(Статус показа: (.+)\)$/, '$1') : '—')
 
 const signed = (n: number) => (n === 0 ? fmtUsdCents(0) : `${n > 0 ? '+' : '−'}${fmtUsdCents(Math.abs(n))}`)
 
-/** Міні-звіт після натискання «Оновити витрати»: що перевірили, що змінилось, чого Meta не віддала. */
+/** Міні-звіт після натискання «Оновити витрати»: витрати, статуси груп і дати показів — що змінилось, чого Meta не віддала. */
 export default function SpendReportDialog({ report, onClose, onOpen }: {
   report: SpendReport
   onClose: () => void
@@ -20,12 +24,13 @@ export default function SpendReportDialog({ report, onClose, onOpen }: {
   }, [onClose])
 
   const rest = report.changes.length - SHOWN
+  const statuses = report.status_changes ?? []
   return (
     <div className="modal-backdrop" onClick={e => e.target === e.currentTarget && onClose()}>
       <div className="card spend-report" role="dialog" aria-modal="true" aria-labelledby="spend-report-title">
         <div className="sr-head">
           <div>
-            <h2 id="spend-report-title">Витрати оновлено</h2>
+            <h2 id="spend-report-title">Дані з Meta оновлено</h2>
             <p className="muted small">{fmtDateTime(report.synced_at)} · події з датою від {fmtDate(report.from)}</p>
           </div>
           <button className="btn ghost icon-only" onClick={onClose} aria-label="Закрити"><Icon name="close" /></button>
@@ -38,6 +43,13 @@ export default function SpendReportDialog({ report, onClose, onOpen }: {
           <div><span>Разом витрачено</span><b>{fmtUsd(report.total)}</b><small>по перевірених подіях</small></div>
         </div>
 
+        {report.status_updated !== undefined && (
+          <p className="sr-meta small">
+            <span><Icon name="refresh" size={14} /> Статус групи: змінено <b>{fmtNum(report.status_updated)}</b></span>
+            <span>Перший / останній показ: оновлено <b>{fmtNum(report.dates_updated ?? 0)}</b>{report.dates_incomplete && <span className="muted"> (не всі — Meta відповідала повільно, натисніть ще раз)</span>}</span>
+          </p>
+        )}
+
         {report.changes.length > 0 ? (
           <>
             <h3 className="sr-sub">Що змінилось</h3>
@@ -48,6 +60,16 @@ export default function SpendReportDialog({ report, onClose, onOpen }: {
           </>
         ) : (
           <p className="sr-empty muted">Нових витрат немає — суми збігаються з Meta.</p>
+        )}
+
+        {statuses.length > 0 && (
+          <details className="sr-status">
+            <summary>Змінені статуси груп ({fmtNum(statuses.length)})</summary>
+            <ul className="sr-list">
+              {statuses.slice(0, STATUS_SHOWN).map(c => <StatusRow key={c.id} c={c} onOpen={() => onOpen(c.id)} />)}
+            </ul>
+            {statuses.length > STATUS_SHOWN && <p className="muted small sr-more">І ще {fmtNum(statuses.length - STATUS_SHOWN)} — повний перелік у «Журналі».</p>}
+          </details>
         )}
 
         {report.failed.length > 0 && (
@@ -87,6 +109,21 @@ function ChangeRow({ c, onOpen }: { c: SpendChange; onOpen: () => void }) {
           <span className="muted small">{c.from === null ? '—' : fmtUsdCents(c.from)} → </span>{fmtUsdCents(c.to)}
         </span>
         <span className={'sr-delta' + (d > 0 ? ' up' : '')}>{signed(d)}</span>
+      </button>
+    </li>
+  )
+}
+
+function StatusRow({ c, onOpen }: { c: StatusChange; onOpen: () => void }) {
+  return (
+    <li>
+      <button className="sr-row sr-row-status" onClick={onOpen} title="Відкрити запуск">
+        <span className="sr-no">№{launchNo(c)}</span>
+        <span className="sr-name">
+          <b>{c.event_name ?? '—'}</b>
+          <span className="muted small">{[c.city, c.event_date ? fmtDate(c.event_date) : null].filter(Boolean).join(' · ')}</span>
+        </span>
+        <span className="sr-sum"><span className="muted small">{shortStatus(c.from)} → </span>{shortStatus(c.to)}</span>
       </button>
     </li>
   )

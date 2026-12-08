@@ -49,6 +49,8 @@ export interface LaunchSnap { row_no: number; source: string; event_name: string
 /** Зміна витрат по одній події під час оновлення з Meta. */
 export interface SpendChange extends LaunchSnap { id: number; from: number | null; to: number }
 export interface SpendFailure { id: string; error: string; launches: (LaunchSnap & { id: number })[] }
+/** Зміна статусу групи в кабінеті Meta під час оновлення. */
+export interface StatusChange extends LaunchSnap { id: number; from: string | null; to: string }
 
 /** Міні-звіт оновлення витрат (відповідь refresh-spend і запис у журналі). */
 export interface SpendReport {
@@ -61,6 +63,11 @@ export interface SpendReport {
   delta: number
   changes: SpendChange[]
   failed: SpendFailure[]
+  status_updated?: number
+  status_changes?: StatusChange[]
+  dates_updated?: number
+  /** Денна статистика встигла не для всіх груп — частину дат не оновлено */
+  dates_incomplete?: boolean
   synced_at: string
 }
 
@@ -81,6 +88,9 @@ export interface ActivityDetails {
   total?: number
   delta?: number
   failed_items?: SpendFailure[]
+  status_updated?: number
+  dates_updated?: number
+  status_changes?: StatusChange[]
   [k: string]: unknown
 }
 
@@ -201,6 +211,8 @@ export function describe(r: ActivityRow): string | null {
         `перевірено ${d.checked}`,
         `змінено ${d.updated ?? 0}`,
         d.delta ? `${d.delta > 0 ? '+' : '−'}${fmtUsd(Math.abs(d.delta))}` : null,
+        d.status_updated ? `статусів ${d.status_updated}` : null,
+        d.dates_updated ? `дат показів ${d.dates_updated}` : null,
         d.failed ? `не знайдено груп: ${d.failed}` : null,
       ].filter(Boolean).join(', ')
     case 'member.create':

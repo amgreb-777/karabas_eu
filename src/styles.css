@@ -713,6 +713,11 @@ button.act-text { color: var(--text-2); }
 .sr-sum, .sr-delta { text-align: right; font-variant-numeric: tabular-nums; font-size: 13.5px; white-space: nowrap; }
 .sr-delta { font-weight: 650; }
 .sr-more, .sr-empty { margin: 0; }
+.sr-meta { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 0; color: var(--text-2); }
+.sr-meta span { display: inline-flex; align-items: center; gap: 6px; }
+.sr-meta b { color: var(--text); font-variant-numeric: tabular-nums; }
+.sr-status summary { cursor: pointer; font-size: 14px; font-weight: 600; margin-bottom: 8px; }
+.sr-row.sr-row-status { grid-template-columns: 52px 1fr auto; }
 .sr-failed ul { margin: 6px 0 0; padding-left: 18px; }
 .sr-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .sr-foot .muted { display: inline-flex; align-items: center; gap: 6px; }
@@ -724,6 +729,8 @@ button.act-text { color: var(--text-2); }
   .sr-name { grid-area: name; }
   .sr-sum { grid-area: sum; font-size: 12.5px; }
   .sr-delta { grid-area: delta; }
+  .sr-row.sr-row-status { grid-template-columns: 1fr; grid-template-areas: 'name' 'sum'; }
+  .sr-row-status .sr-sum { text-align: left; white-space: normal; }
 }
 
 /* ── Картка запуску ─────────────────────────────────────────── */
