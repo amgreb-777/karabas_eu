@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { supabase } from '../supabase'
 import type { Launch, LaunchDraft } from '../types'
 import { metaShort, showEnd } from '../lib/metaStatus'
-import { adsManagerUrl, daysUntil, download, fmtDate, fmtDateTime, fmtNum, fmtUsd, launchNo, monthKey, monthLabel, needsReport, TEATR_SOURCE, toCsv, todayISO } from '../lib/format'
+import { adsManagerUrl, daysUntil, download, fmtDate, fmtDateTime, fmtNum, fmtUsd, fmtUsdCents, launchNo, monthKey, monthLabel, needsReport, TEATR_SOURCE, toCsv, todayISO } from '../lib/format'
 import { Icon } from '../components/Icon'
 import LaunchEditor from '../components/LaunchEditor'
 import ReportButton from '../components/ReportButton'
@@ -11,6 +11,7 @@ import { logActivity, type SpendReport, type SyncReport } from '../lib/activity'
 import SpendReportDialog from '../components/SpendReport'
 import SyncReportDialog from '../components/SyncReport'
 import { cardHref, hasCard } from '../lib/launchCard'
+import { budgetOf, flight, InfoBar } from '../components/InfoBar'
 
 type SortKey = 'row_no' | 'event_date' | 'start_date' | 'city' | 'event_name' | 'campaign_type' | 'daily_budget' | 'total_budget' | 'spent_usd' | 'tickets_sold' | 'status'
   | 'meta_status' | 'first_impression_date' | 'show_end'
@@ -172,7 +173,21 @@ export default function Launches({ rows: allRows, loading, canEdit, update, crea
       total: filtered.reduce((s, r) => s + (r.total_budget ?? 0), 0),
       spent: filtered.reduce((s, r) => s + (r.spent_usd ?? 0), 0),
       tickets: filtered.reduce((s, r) => s + (r.tickets_sold ?? 0), 0),
+      ticketEvents: filtered.filter(r => r.tickets_sold != null).length,
+      // Шкала смужки продажів — 90-й перцентиль, щоб один рекордний концерт не робив усі смужки крихітними
+      maxTickets: (() => {
+        const t = filtered.map(r => r.tickets_sold ?? 0).filter(n => n > 0).sort((a, b) => a - b)
+        return t.length ? t[Math.floor((t.length - 1) * 0.9)] : 0
+      })(),
+      ticketSpent: filtered.reduce((s, r) => s + (r.tickets_sold ? r.spent_usd ?? 0 : 0), 0),
       active: filtered.filter(r => r.status === 'в показе').length,
+      launched: filtered.filter(r => r.is_launched).length,
+      // Витрати проти запланованого бюджету — лише по запусках, де бюджет відомий
+      ...filtered.reduce((a, r) => {
+        const b = budgetOf(r)
+        if (b) { a.budget += b.amount; a.budgetSpent += r.spent_usd ?? 0 }
+        return a
+      }, { budget: 0, budgetSpent: 0 }),
     }),
     [filtered],
   )
@@ -269,10 +284,33 @@ export default function Launches({ rows: allRows, loading, canEdit, update, crea
       t?.by === 'moved' ? `Увага: у звіті продажів дата події ${fmtDate(t.report_date)}` : null,
       r.tickets_synced_at ? `Звіт продажів Karabas на ${fmtDateTime(r.tickets_synced_at)}` : null,
     ].filter(Boolean).join('\n')
+    const perTicket = r.spent_usd && r.tickets_sold ? r.spent_usd / r.tickets_sold : null
+    const full = [tip, perTicket ? `Реклама на 1 квиток: ≈ ${fmtUsdCents(perTicket)}` : null].filter(Boolean).join('\n')
     return (
-      <span className="tickets" title={tip}>
-        {fmtNum(r.tickets_sold)}
-        {t?.by === 'moved' && <span className="plan-tag warn">{fmtDate(t.report_date, true)}</span>}
+      <span className="cell-bar tickets" title={full}>
+        <span>
+          {fmtNum(r.tickets_sold)}
+          {t?.by === 'moved' && <span className="plan-tag warn">{fmtDate(t.report_date, true)}</span>}
+        </span>
+        {sums.maxTickets > 0 && <InfoBar ratio={r.tickets_sold / sums.maxTickets} tone="good" label={`${fmtNum(r.tickets_sold)} квитків; повна смужка — від ${fmtNum(sums.maxTickets)}`} />}
+      </span>
+    )
+  }
+
+  /** Витрачено: сума + смужка використання бюджету (жовта — перевитрата понад 2%). */
+  const spentCell = (r: Launch) => {
+    if (r.spent_usd == null) return <span className="muted">—</span>
+    const b = budgetOf(r)
+    if (!b) return <span title="Бюджет не вказано — частку не порахувати">{fmtUsd(r.spent_usd)}</span>
+    const ratio = r.spent_usd / b.amount
+    const pct = Math.round(ratio * 100)
+    const tip = `Витрачено ${fmtUsd(r.spent_usd)} з ${fmtUsd(b.amount)} (${pct}%)` +
+      (b.derived ? `\nБюджет оцінено: ${fmtUsd(r.daily_budget)}/добу × ${b.days} дн показів` : '\nВід загального бюджету') +
+      (ratio > 1.02 ? '\nПеревитрата бюджету' : '')
+    return (
+      <span className="cell-bar" title={tip}>
+        <span>{fmtUsd(r.spent_usd)}</span>
+        <InfoBar ratio={ratio} tone={ratio > 1.02 ? 'over' : undefined} label={`${pct}% бюджету`} />
       </span>
     )
   }
@@ -316,12 +354,26 @@ export default function Launches({ rows: allRows, loading, canEdit, update, crea
     const m = metaShort(r.meta_status)
     return m ? <span className={'meta-st ' + m.tone} title={r.meta_status ?? ''}>{m.label}</span> : <span className="muted">—</span>
   }
-  const endCell = (r: Launch, short = true) => {
+  const endCell = (r: Launch, short = true, bar = false) => {
     const e = showEnd(r)
+    const f = bar ? flight(r) : null
+    const fb = f && (
+      <InfoBar
+        ratio={f.done / f.total}
+        tone={e.plan ? undefined : 'done'}
+        label={e.plan ? `Минуло ${f.done} з ${f.total} дн показів` : `Покази завершено: ${f.total} дн`}
+      />
+    )
+    const ftip = f ? (e.plan ? `\nМинуло ${f.done} з ${f.total} дн показів` : `\nПоказувалось ${f.total} дн`) : ''
     if (e.plan) return e.date
-      ? <span className="end-plan" title="Планове завершення за розкладом групи в Meta">{fmtDate(e.date, short)}<span className="plan-tag">план</span></span>
+      ? <span className="end-plan" title={'Планове завершення за розкладом групи в Meta' + ftip}>
+          <span>{fmtDate(e.date, short)}<span className="plan-tag">план</span></span>
+          {fb}
+        </span>
       : <span className="muted" title="Група показується, дати завершення в розкладі немає">без дати</span>
-    return e.date ? <span title="Останній день з показами">{fmtDate(e.date, short)}</span> : <span className="muted">—</span>
+    return e.date
+      ? <span className={fb ? 'end-plan' : undefined} title={'Останній день з показами' + ftip}><span>{fmtDate(e.date, short)}</span>{fb}</span>
+      : <span className="muted">—</span>
   }
 
   const activeFilters = [status, type, city, month, startMonth, hasRep, flag, src].filter(Boolean).length + (period !== 'all' ? 1 : 0)
@@ -329,9 +381,9 @@ export default function Launches({ rows: allRows, loading, canEdit, update, crea
     setStatus(''); setType(''); setCity(''); setMonth(''); setStartMonth(''); setHasRep(''); setPeriod('all'); setFlag(''); setSrc(''); setQ('')
   }
 
-  const Th = ({ k, children, className }: { k: SortKey; children: React.ReactNode; className?: string }) => (
+  const Th = ({ k, children, className, tip }: { k: SortKey; children: React.ReactNode; className?: string; tip?: string }) => (
     <th className={className} aria-sort={sort.key === k ? (sort.dir === 1 ? 'ascending' : 'descending') : 'none'}>
-      <button className="th-btn" onClick={() => toggleSort(k)}>
+      <button className="th-btn" onClick={() => toggleSort(k)} title={tip ? `${tip}\nНатисніть, щоб відсортувати` : 'Натисніть, щоб відсортувати'}>
         {children}
         <span className="sort-ind">{sort.key === k ? (sort.dir === 1 ? '▲' : '▼') : ''}</span>
       </button>
@@ -452,12 +504,40 @@ export default function Launches({ rows: allRows, loading, canEdit, update, crea
         {(activeFilters > 0 || q) && <button className="btn ghost small" onClick={resetFilters}>Скинути все</button>}
       </div>
 
-      <div className="summary-strip">
-        <span><b>{fmtNum(sums.active)}</b> у показі</span>
-        <span><b>{fmtUsd(sums.daily)}</b> / добу (активні)</span>
-        <span><b>{fmtUsd(sums.total)}</b> загальні бюджети</span>
-        <span><b>{fmtUsd(Math.round(sums.spent))}</b> витрачено</span>
-        {sums.tickets > 0 && <span title={lastSales ? `Звіт продажів Karabas на ${fmtDateTime(lastSales)}` : undefined}><b>{fmtNum(sums.tickets)}</b> квитків продано</span>}
+      <div className="stat-tiles" aria-label="Підсумки за відфільтрованими запусками">
+        <div className="stat-tile" title="Скільки запусків зараз у показі серед відфільтрованих">
+          <span className="st-label">У показі</span>
+          <b className="st-value">{fmtNum(sums.active)} <small>з {fmtNum(filtered.length)}</small></b>
+          <InfoBar ratio={filtered.length ? sums.active / filtered.length : 0} label={`${sums.active} з ${filtered.length} запусків у показі`} />
+          <span className="st-note">{fmtUsd(sums.daily)} / добу</span>
+        </div>
+        <div className="stat-tile" title="Скільки запусків позначено як запущені (галочка «Запуск»)">
+          <span className="st-label">Запущено</span>
+          <b className="st-value">{fmtNum(sums.launched)} <small>з {fmtNum(filtered.length)}</small></b>
+          <InfoBar ratio={filtered.length ? sums.launched / filtered.length : 0} label={`${sums.launched} з ${filtered.length} запущено`} />
+          <span className="st-note">{filtered.length - sums.launched > 0 ? `${fmtNum(filtered.length - sums.launched)} ще не запущено` : 'усі запущено'}</span>
+        </div>
+        <div className="stat-tile" title={`Фактичні витрати з Meta.\nСмужка — запуски з відомим бюджетом: витрачено ${fmtUsd(Math.round(sums.budgetSpent))} з ${fmtUsd(Math.round(sums.budget))} (загальний бюджет або добовий × дні показів).\nСума загальних бюджетів: ${fmtUsd(sums.total)}`}>
+          <span className="st-label">Витрачено</span>
+          <b className="st-value">{fmtUsd(Math.round(sums.spent))}</b>
+          <InfoBar ratio={sums.budget ? sums.budgetSpent / sums.budget : 0} tone={sums.budget && sums.budgetSpent > sums.budget * 1.02 ? 'over' : undefined} label="Частка використаного бюджету" />
+          <span className="st-note">{sums.budget ? `${Math.round((sums.budgetSpent / sums.budget) * 100)}% запланованого бюджету` : 'бюджети не вказані'}</span>
+        </div>
+        <div className="stat-tile" title={lastSales ? `Звіт продажів Karabas на ${fmtDateTime(lastSales)}` : 'Продажі ще не підтягнуті — натисніть «Оновити продажі»'}>
+          <span className="st-label">Квитків продано</span>
+          <b className="st-value">{fmtNum(sums.tickets)}</b>
+          <InfoBar ratio={filtered.length ? sums.ticketEvents / filtered.length : 0} tone="good" label={`Дані продажів є для ${sums.ticketEvents} з ${filtered.length} запусків`} />
+          <span className="st-note">
+            {sums.ticketSpent && sums.tickets ? `≈ ${fmtUsdCents(sums.ticketSpent / sums.tickets)} реклами на квиток` : `продажі по ${fmtNum(sums.ticketEvents)} з ${fmtNum(filtered.length)}`}
+          </span>
+        </div>
+      </div>
+      <div className="bar-legend" aria-hidden="true">
+        <span><i className="sw" /> бюджет використано / період показів минув</span>
+        <span><i className="sw over" /> перевитрата бюджету</span>
+        <span><i className="sw good" /> продаж квитків (повна — серед топ-10%)</span>
+        <span><i className="sw done" /> покази завершено</span>
+        <span className="muted">Наведіть на значення чи заголовок колонки — з’явиться пояснення</span>
       </div>
 
       {/* Десктоп: таблиця */}
@@ -465,20 +545,20 @@ export default function Launches({ rows: allRows, loading, canEdit, update, crea
         <table className="grid-table">
           <thead>
             <tr>
-              <Th k="row_no" className="c-no">№</Th>
-              <Th k="campaign_type">Тип РК</Th>
-              <Th k="start_date">Старт</Th>
-              <Th k="event_date">Подія</Th>
+              <Th k="row_no" className="c-no" tip="Номер запуску в робочій таблиці. Підкреслений — відкриває картку події">№</Th>
+              <Th k="campaign_type" tip="Тип рекламної кампанії: чий бюджет і формат">Тип РК</Th>
+              <Th k="start_date" tip="Дата старту рекламної кампанії за планом">Старт</Th>
+              <Th k="event_date" tip="Дата події; позначка — скільки днів лишилось">Подія</Th>
               <Th k="event_name">Назва події</Th>
               <Th k="city">Місто</Th>
-              <Th k="status">Статус</Th>
-              <Th k="meta_status" className="c-meta">Meta</Th>
-              <Th k="first_impression_date" className="th-wrap">Перший показ</Th>
-              <Th k="show_end" className="th-wrap">Кінець показів</Th>
-              <Th k="daily_budget" className="num">Добовий</Th>
-              <Th k="total_budget" className="num">Загальний</Th>
-              <Th k="spent_usd" className="num">Витрачено</Th>
-              <Th k="tickets_sold" className="num th-wrap">Продаж білетів факт</Th>
+              <Th k="status" tip="Робочий статус запуску в таблиці: в показі чи стоп">Статус</Th>
+              <Th k="meta_status" className="c-meta" tip="Стан групи оголошень у кабінеті Meta (навчання, активна, вимкнена…)">Meta</Th>
+              <Th k="first_impression_date" className="th-wrap" tip="Перший день, коли реклама реально показувалась">Перший показ</Th>
+              <Th k="show_end" className="th-wrap" tip={"Останній день показів; для активних груп — планове завершення з Meta («план»).\nСмужка — скільки минуло з періоду показів"}>Кінець показів</Th>
+              <Th k="daily_budget" className="num" tip="Добовий бюджет групи, $">Добовий</Th>
+              <Th k="total_budget" className="num" tip="Загальний бюджет на весь період, $">Загальний</Th>
+              <Th k="spent_usd" className="num" tip={"Фактичні витрати з Meta, $.\nСмужка — частка використаного бюджету (загального або добовий × дні показів); жовта — перевитрата"}>Витрачено</Th>
+              <Th k="tickets_sold" className="num th-wrap" tip={"Продано квитків на подію за звітами Karabas («Разом, шт»).\nСмужка — порівняно з топ-10% продажів серед показаних рядків (повна смужка)"}>Продаж білетів факт</Th>
               <th className="c-check">Запуск</th>
               <th className="c-check">Звіт</th>
               <th className="c-rep" title="Посилання на групу оголошень в Ads Manager">Кабінет</th>
@@ -515,10 +595,10 @@ export default function Launches({ rows: allRows, loading, canEdit, update, crea
                   </td>
                   <td className="c-meta">{metaCell(r)}</td>
                   <td className="nowrap">{fmtDate(r.first_impression_date, true)}</td>
-                  <td className="nowrap">{endCell(r)}</td>
+                  <td className="nowrap">{endCell(r, true, true)}</td>
                   <td className="num">{r.daily_budget != null ? fmtUsd(r.daily_budget) : r.budget_note ? <span className="muted" title={r.budget_note}>…</span> : '—'}</td>
                   <td className="num">{fmtUsd(r.total_budget)}</td>
-                  <td className="num">{fmtUsd(r.spent_usd)}</td>
+                  <td className="num">{spentCell(r)}</td>
                   <td className="num">{ticketsCell(r)}</td>
                   <td className="c-check" onClick={e => e.stopPropagation()}>
                     <input type="checkbox" checked={r.is_launched} disabled={!canEdit} onChange={e => quick(r, { is_launched: e.target.checked })} aria-label="Запуск" />
@@ -577,6 +657,12 @@ export default function Launches({ rows: allRows, loading, canEdit, update, crea
                   {needsReport(r) && <label><input type="checkbox" checked={r.is_reported} disabled={!canEdit} onChange={e => quick(r, { is_reported: e.target.checked })} />Звіт</label>}
                 </span>
               </div>
+              {r.spent_usd != null && budgetOf(r) && (
+                <div className="lcard-bar" title="Частка використаного бюджету">
+                  <InfoBar ratio={r.spent_usd / budgetOf(r)!.amount} tone={r.spent_usd > budgetOf(r)!.amount * 1.02 ? 'over' : undefined} label="Використано бюджету" />
+                  <small>{Math.round((r.spent_usd / budgetOf(r)!.amount) * 100)}% бюджету</small>
+                </div>
+              )}
               <div className="lcard-rep">{adsLink(r, true)}{reportBtn(r, true)}</div>
             </li>
           )
