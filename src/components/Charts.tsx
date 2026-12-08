@@ -160,7 +160,8 @@ export interface StackDatum {
 }
 
 /** Стовпчики з накопиченням (кілька серій в одному стовпчику) + легенда і підказка з розкладом.
- *  compare — другий період (вирівняний за індексом з data): напівпрозорий стовпчик поруч з основним. */
+ *  compare — другий період (вирівняний за індексом з data): напівпрозорий стовпчик поруч з основним.
+ *  grouped — серії не складаються, а стоять поруч (порівняння серій між собою); compare тоді не малюється. */
 export function StackedColumnChart({
   data,
   series,
@@ -174,7 +175,9 @@ export function StackedColumnChart({
   tickFormat,
   compare,
   compareLabel,
+  grouped = false,
 }: {
+  grouped?: boolean
   data: StackDatum[]
   series: StackSeries[]
   legend?: boolean // false — для дрібних графіків під спільною легендою
@@ -193,8 +196,10 @@ export function StackedColumnChart({
   const sumOf = (d: StackDatum | null | undefined) => (d ? series.reduce((s, sr) => s + (d.values[sr.key] ?? 0), 0) : 0)
   const totals = data.map(sumOf)
   const cTotals = data.map((_, i) => sumOf(compare?.[i]))
-  const hasCompare = !!compare && cTotals.some(t => t > 0)
-  const max0 = niceMax(Math.max(0, ...totals, ...cTotals))
+  const hasCompare = !grouped && !!compare && cTotals.some(t => t > 0)
+  // Найвищий стовпчик у смузі: сума серій або (grouped) найбільша окрема серія
+  const tops = grouped ? data.map(d => Math.max(0, ...series.map(sr => d.values[sr.key] ?? 0))) : totals
+  const max0 = niceMax(Math.max(0, ...tops, ...(hasCompare ? cTotals : [])))
   const tickFmt = tickFormat ?? ((v: number) => (max0 >= 10000 && v > 0 ? format(v / 1000) + 'k' : format(v)))
   const longest = Math.max(...[0, 0.25, 0.5, 0.75, 1].map(t => tickFmt(t * max0).length))
   const pad = { top: 16, right: 8, bottom: 28, left: 14 + longest * 6.6 }
@@ -208,9 +213,21 @@ export function StackedColumnChart({
   const labelEvery = band < 40 ? Math.ceil(40 / band) : 1
   const GAP = 2 // зазор кольору фону між сегментами
   const used = series.filter(sr => data.some(d => (d.values[sr.key] ?? 0) > 0) || (compare ?? []).some(d => (d?.values[sr.key] ?? 0) > 0))
-  const peak = totals.reduce((m, t, i) => (t > totals[m] ? i : m), 0)
+  const peak = tops.reduce((m, t, i) => (t > tops[m] ? i : m), 0)
+  const n = Math.max(1, used.length)
+  const gW = Math.max(3, Math.min(24, (band * 0.8 - (n - 1) * GAP) / n)) // ширина стовпчика серії в режимі grouped
   const totalOf = (i: number) => data[i].total ?? totals[i]
   const cTotalOf = (i: number) => compare?.[i]?.total ?? cTotals[i]
+
+  const column = (v: number, x: number, w: number, color: string, key: string) => {
+    const top = y(v)
+    const h = pad.top + ih - top
+    if (h <= 0.5) return null
+    const r = Math.min(4, h, w / 2)
+    const path = `M${x},${pad.top + ih} V${top + r} Q${x},${top} ${x + r},${top} H${x + w - r} Q${x + w},${top} ${x + w},${top + r} V${pad.top + ih} Z`
+    return <path key={key} d={path} style={{ fill: color }} />
+  }
+  const groupX = (mid: number, j: number) => mid - (n * gW + (n - 1) * GAP) / 2 + j * (gW + GAP)
 
   const stack = (d: StackDatum, x: number) => {
     const segs = used.map(sr => ({ sr, v: d.values[sr.key] ?? 0 })).filter(s => s.v > 0)
@@ -232,7 +249,8 @@ export function StackedColumnChart({
     })
   }
   const rows = (d: StackDatum) =>
-    [...used].reverse().filter(sr => (d.values[sr.key] ?? 0) > 0).map(sr => (
+    // Стопка — зверху вниз, як на графіку; поруч — зліва направо
+    (grouped ? used : [...used].reverse()).filter(sr => (d.values[sr.key] ?? 0) > 0).map(sr => (
       <li key={sr.key}><i className="tt-sw" style={{ background: sr.color }} /><span>{sr.label}</span><span>{format(d.values[sr.key] ?? 0)}</span></li>
     ))
   const delta = (a: number, b: number) => (b ? `${a >= b ? '+' : '−'}${Math.abs(Math.round(((a - b) / b) * 100))}%` : '')
@@ -263,10 +281,12 @@ export function StackedColumnChart({
               return (
                 <g key={d.key} className={dim ? 'seg-dim' : hover === i ? 'seg-hover' : undefined}>
                   {c && <g className="seg-compare">{stack(c, mid + 1)}</g>}
-                  {stack(d, x)}
-                  {i === peak && hover === null && totals[i] > 0 && (
-                    <text x={x + barW / 2} y={y(totals[i]) - 6} textAnchor="middle" className="bar-label">{format(totalOf(i))}</text>
-                  )}
+                  {grouped ? used.map((sr, j) => column(d.values[sr.key] ?? 0, groupX(mid, j), gW, sr.color, sr.key)) : stack(d, x)}
+                  {i === peak && hover === null && tops[i] > 0 && (() => {
+                    if (!grouped) return <text x={x + barW / 2} y={y(totals[i]) - 6} textAnchor="middle" className="bar-label">{format(totalOf(i))}</text>
+                    const j = used.reduce((m, sr, k) => ((d.values[sr.key] ?? 0) > (d.values[used[m].key] ?? 0) ? k : m), 0)
+                    return <text x={groupX(mid, j) + gW / 2} y={y(tops[i]) - 6} textAnchor="middle" className="bar-label">{format(d.values[used[j].key] ?? 0)}</text>
+                  })()}
                   {i % labelEvery === 0 && (
                     <text x={mid} y={height - 8} textAnchor="middle" className="tick">{d.label}</text>
                   )}
@@ -295,14 +315,18 @@ export function StackedColumnChart({
               className="tooltip wide"
               style={{
                 left: Math.min(width - 230, Math.max(0, pad.left + band * hover + band / 2 - 115)),
-                top: Math.max(0, Math.min(height - 150 - tall, y(Math.max(totals[hover], cTotals[hover])) - 150 - tall)),
+                top: Math.max(0, Math.min(height - 150 - tall, y(Math.max(tops[hover], hasCompare ? cTotals[hover] : 0)) - 150 - tall)),
               }}
             >
               <div className="tt-title">{data[hover].hint ?? data[hover].label}</div>
               <ul className="tt-rows">
                 {rows(data[hover])}
-                <li className="tt-total"><i /><span>Разом</span><span>{format(totalOf(hover))}</span></li>
+                {used.length > 1 && <li className="tt-total"><i /><span>Разом</span><span>{format(totalOf(hover))}</span></li>}
               </ul>
+              {grouped && used.length === 2 && (() => {
+                const [a, b] = used.map(sr => data[hover].values[sr.key] ?? 0)
+                return a && b ? <div className="tt-delta">{used[0].label.split(' · ')[0]} {a >= b ? 'більше' : 'менше'} на {Math.abs(Math.round(((a - b) / b) * 100))}%</div> : null
+              })()}
               {c && cTotals[hover] > 0 && (
                 <div className="tt-compare">
                   <div className="tt-title">{c.hint ?? c.label}</div>

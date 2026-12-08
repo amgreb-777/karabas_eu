@@ -836,6 +836,8 @@ a.no-link:hover { border-bottom-style: solid; }
 .ds-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .ds-controls select { width: auto; }
 .ds-cmp { height: 32px; font-size: 13px; min-width: 200px; }
+.ds-acc button { padding: 4px 10px; font-size: 13px; }
+.ds-cmp:disabled { opacity: .55; cursor: not-allowed; }
 .ds-stat-cmp { font-size: 12px; color: var(--text-2); font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-top: 2px; border-top: 1px dashed var(--border); margin-top: 2px; }
 .ds-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-bottom: 12px; }
 .ds-stat { display: flex; flex-direction: column; gap: 2px; min-width: 0; padding: 10px 12px; border-radius: 10px; background: var(--surface-2); }
@@ -845,10 +847,30 @@ a.no-link:hover { border-bottom-style: solid; }
 .ds-sub { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-top: 12px; }
 .ds-sub h4 { margin: 0 0 4px; font-size: 13px; font-weight: 600; color: var(--text-2); }
 .ds-note { margin-top: 8px; }
+.kpis.ds-kpis { margin-bottom: 12px; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.kpis.ds-kpis > :last-child { grid-column: auto; }
+.ds-kpis .kpi-label .muted { font-weight: 450; }
+.ds-kpis .kpi-sub { font-variant-numeric: tabular-nums; }
+.ds-forecast { display: grid; grid-template-columns: minmax(200px, auto) 1fr; gap: 24px; align-items: center; margin-bottom: 12px;
+  border-left: 3px solid var(--text-3); }
+.ds-fc-main { display: flex; flex-direction: column; gap: 2px; padding-right: 24px; border-right: 1px solid var(--border); }
+.ds-fc-label { font-size: 12px; font-weight: 650; letter-spacing: .04em; text-transform: uppercase; color: var(--text-2); }
+.ds-fc-value { font-size: 34px; font-weight: 750; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ds-fc-text { margin: 0; color: var(--text-2); line-height: 1.6; }
+.ds-fc-text b { color: var(--text); font-variant-numeric: tabular-nums; }
 @media (max-width: 760px) {
   .ds-stats { grid-template-columns: 1fr; gap: 8px; }
   .ds-sub { grid-template-columns: 1fr; }
+  .ds-forecast { grid-template-columns: 1fr; gap: 10px; }
+  .ds-fc-main { padding: 0 0 10px; border-right: 0; border-bottom: 1px solid var(--border); }
+  .ds-fc-value { font-size: 28px; }
+  .kpis.ds-kpis { gap: 8px; }
+  .ds-kpis .kpi { padding: 10px; }
+  .ds-kpis .kpi-value { font-size: 19px; }
+  .ds-kpis .kpi-label .muted { display: none; }
   .ds-month, .ds-controls { width: 100%; }
   .ds-controls select.ds-cmp { width: 100%; min-width: 0; }
+  .ds-acc { width: 100%; }
+  .ds-acc button { flex: 1; padding: 5px 4px; }
   .ds-controls .ds-month select { flex: 1; min-width: 0; width: auto; }
 }

@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { StackedColumnChart, type StackDatum, type StackSeries } from './Charts'
 import { Icon } from './Icon'
-import { fmtNum, fmtUsd, monthLabel } from '../lib/format'
+import { fmtNum, fmtUsd, fmtUsdCents, monthLabel } from '../lib/format'
 import { ACCOUNT_ORDER, kyivDay, useDailySpend, type AccountSpend } from '../lib/accountSpend'
 
 const COLORS = ['var(--acc-1)', 'var(--acc-2)']
@@ -13,6 +13,10 @@ type Metric = 'spend' | 'impressions' | 'link_clicks'
 const METRICS: Metric[] = ['spend', 'impressions', 'link_clicks']
 
 const isYear = (p: string) => p.length === 4
+const plural = (n: number, one: string, few: string, many: string) => {
+  const m10 = n % 10, m100 = n % 100
+  return m10 === 1 && m100 !== 11 ? one : m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14) ? few : many
+}
 const daysIn = (month: string) => {
   const [y, m] = month.split('-').map(Number)
   return new Date(Date.UTC(y, m, 0)).getUTCDate()
@@ -49,10 +53,10 @@ function bucket(rows: AccountSpend[], slotOf: (day: string) => string | null) {
   }
   return m
 }
-function datum(key: string, label: string, hint: string, cell: Map<string, Record<Metric, number>> | undefined, f: Metric): StackDatum {
+function datum(key: string, label: string, hint: string, cell: Map<string, Record<Metric, number>> | undefined, f: Metric, ids: string[]): StackDatum {
   const values: Record<string, number> = {}
   let total = 0
-  for (const id of ACCOUNT_ORDER) {
+  for (const id of ids) {
     const v = cell?.get(id)?.[f] ?? 0
     values[id] = f === 'spend' ? Math.round(v) : v
     total += v
@@ -61,15 +65,59 @@ function datum(key: string, label: string, hint: string, cell: Map<string, Recor
 }
 const sum = (rows: AccountSpend[], f: Metric, id?: string) => rows.filter(r => !id || r.account_id === id).reduce((s, r) => s + Number(r[f] ?? 0), 0)
 
+const MONTHS_GEN = ['січня', 'лютого', 'березня', 'квітня', 'травня', 'червня', 'липня', 'серпня', 'вересня', 'жовтня', 'листопада', 'грудня']
+const MONTHS_NOM = ['січень', 'лютий', 'березень', 'квітень', 'травень', 'червень', 'липень', 'серпень', 'вересень', 'жовтень', 'листопад', 'грудень']
+const addDays = (day: string, n: number) => new Date(Date.parse(day + 'T00:00:00Z') + n * 86_400_000).toISOString().slice(0, 10)
+const dm = (day: string) => `${day.slice(8, 10)}.${day.slice(5, 7)}`
+const usdC = (n: number) => fmtUsdCents(n)
+const pct2 = (n: number) => n.toFixed(2).replace('.', ',') + '%'
+const usd3 = (n: number) => '$' + n.toFixed(3).replace('.', ',')
+
+type Totals = Record<Metric, number>
+/** CTR, CPM, CPC за період і їхній розкид по завершених днях (місяцях). */
+function rates(total: Totals, slots: Totals[]) {
+  const ctr = (t: Totals) => (t.impressions ? (t.link_clicks / t.impressions) * 100 : null)
+  const cpm = (t: Totals) => (t.impressions ? (t.spend / t.impressions) * 1000 : null)
+  const cpc = (t: Totals) => (t.link_clicks ? t.spend / t.link_clicks : null)
+  const range = (f: (t: Totals) => number | null) => {
+    const v = slots.map(f).filter((x): x is number => x !== null)
+    return v.length > 1 ? [Math.min(...v), Math.max(...v)] as const : null
+  }
+  return {
+    ctr: { value: ctr(total), range: range(ctr) },
+    cpm: { value: cpm(total), range: range(cpm) },
+    cpc: { value: cpc(total), range: range(cpc) },
+  }
+}
+
+/** Що показувати: обидва кабінети разом (стовпчики з накопиченням), один кабінет або кабінети поруч. */
+type AccView = 'all' | 'cmp' | (typeof ACCOUNT_ORDER)[number]
+const ACC_VIEWS: { id: AccView; label: string; title: string }[] = [
+  { id: 'all', label: 'Разом', title: 'Обидва кабінети сукупно' },
+  { id: ACCOUNT_ORDER[0], label: 'Кабінет 1', title: 'Лише кабінет 1' },
+  { id: ACCOUNT_ORDER[1], label: 'Кабінет 2', title: 'Лише кабінет 2' },
+  { id: 'cmp', label: 'Порівняння', title: 'Кабінети поруч: стовпчик кожного кабінету окремо' },
+]
+
 /** Витрати Meta з обох кабінетів по днях місяця або по місяцях року, з порівнянням з іншим періодом. */
 export default function DailySpend() {
   const today = kyivDay()
   const curMonth = today.slice(0, 7)
   const curYear = today.slice(0, 4)
   const [period, setPeriod] = useState(curMonth) // за замовчуванням — поточний місяць
-  const [cmp, setCmp] = useState<string>('') // період для порівняння ('' — без порівняння)
+  const [cmpSel, setCmp] = useState<string>('') // період для порівняння ('' — без порівняння)
+  const [acc, setAcc] = useState<AccView>('all')
+  // У режимі «кабінети поруч» порівняння періодів вимкнене: інакше 4 стовпчики на день
+  const cmp = acc === 'cmp' ? '' : cmpSel
+  const ids: string[] = acc === 'all' || acc === 'cmp' ? [...ACCOUNT_ORDER] : [acc]
+  const idsKey = ids.join()
   const main = useDailySpend(period)
   const other = useDailySpend(cmp || null)
+  // Для прогнозу потрібен останній повний тиждень; на початку місяця він захоплює попередній
+  const running0 = period === curMonth || period === curYear
+  const weekStart = addDays(today, -7)
+  const paceMonth = running0 && weekStart < (isYear(period) ? `${period}-01-01` : `${period}-01`) ? weekStart.slice(0, 7) : null
+  const pace = useDailySpend(paceMonth)
 
   const { months, years } = useMemo(() => {
     const floor = shiftMonth(curMonth, -KEEP_MONTHS)
@@ -83,17 +131,20 @@ export default function DailySpend() {
   const choosePeriod = (p: string) => {
     setPeriod(p)
     // Порівнюємо однакові періоди: місяць з місяцем, рік з роком
-    if (cmp && (isYear(cmp) !== isYear(p) || cmp === p)) setCmp('')
+    if (cmpSel && (isYear(cmpSel) !== isYear(p) || cmpSel === p)) setCmp('')
   }
   const cmpOptions = (isYear(period) ? years : months).filter(p => p !== period)
 
   const view = useMemo(() => {
-    const rows = main.rows ?? []
-    const cRows = other.rows ?? []
+    const ids = idsKey.split(',')
+    const allRows = [...(main.rows ?? []), ...(other.rows ?? [])]
+    const rows = (main.rows ?? []).filter(r => ids.includes(r.account_id))
+    const cRows = (other.rows ?? []).filter(r => ids.includes(r.account_id))
+    // Колір закріплений за кабінетом, незалежно від того, скільки кабінетів показано
     const series: StackSeries[] = ACCOUNT_ORDER.map((id, i) => {
-      const name = [...rows, ...cRows].find(r => r.account_id === id)?.account_name
+      const name = allRows.find(r => r.account_id === id)?.account_name
       return { key: id, label: `Кабінет ${i + 1}${name ? ` · ${name}` : ''}`, color: COLORS[i] }
-    })
+    }).filter(sr => ids.includes(sr.key))
     const charts: Record<Metric, { data: StackDatum[]; compare: (StackDatum | null)[] | null }> = {
       spend: { data: [], compare: cmp ? [] : null },
       impressions: { data: [], compare: cmp ? [] : null },
@@ -108,10 +159,10 @@ export default function DailySpend() {
         const k = `${period}-${mm}`
         const hint = monthLabel(k, true) + (k === curMonth ? ' · неповний місяць' : '')
         for (const f of METRICS) {
-          charts[f].data.push(datum(k, monthLabel(k), i <= lastMain ? hint : monthLabel(k, true), i <= lastMain ? mb.get(mm) : undefined, f))
+          charts[f].data.push(datum(k, monthLabel(k), i <= lastMain ? hint : monthLabel(k, true), i <= lastMain ? mb.get(mm) : undefined, f, ids))
           if (cmp) {
             const ck = `${cmp}-${mm}`
-            charts[f].compare!.push(datum(ck, ck, monthLabel(ck, true) + (ck === curMonth ? ' · неповний місяць' : ''), cb.get(mm), f))
+            charts[f].compare!.push(datum(ck, ck, monthLabel(ck, true) + (ck === curMonth ? ' · неповний місяць' : ''), cb.get(mm), f, ids))
           }
         }
       }
@@ -125,10 +176,10 @@ export default function DailySpend() {
         const day = `${period}-${dd}`
         const inMain = i <= lastMain
         for (const f of METRICS) {
-          charts[f].data.push(datum(day, String(i), inMain ? dayHint(day, today) : `${i} число`, inMain ? mb.get(dd) : undefined, f))
+          charts[f].data.push(datum(day, String(i), inMain ? dayHint(day, today) : `${i} число`, inMain ? mb.get(dd) : undefined, f, ids))
           if (cmp) {
             const cday = `${cmp}-${dd}`
-            charts[f].compare!.push(i <= daysIn(cmp) ? datum(cday, String(i), dayHint(cday, today), cb.get(dd), f) : null)
+            charts[f].compare!.push(i <= daysIn(cmp) ? datum(cday, String(i), dayHint(cday, today), cb.get(dd), f, ids) : null)
           }
         }
       }
@@ -137,15 +188,50 @@ export default function DailySpend() {
     const running = period === curMonth || period === curYear
     const cutoff = isYear(period) ? today.slice(5) : today.slice(8)
     const cSame = running ? cRows.filter(r => (isYear(period) ? r.day.slice(5) : r.day.slice(8)) <= cutoff) : cRows
+    // Плитки CTR/CPM/CPC: розкид — по завершених слотах (сьогоднішній неповний день не враховуємо)
+    const slotKey = (d: string) => (isYear(period) ? d.slice(0, 7) : d)
+    const bySlot = new Map<string, Totals>()
+    for (const r of rows) {
+      if (running && !isYear(period) && r.day >= today) continue
+      if (running && isYear(period) && r.day.slice(0, 7) >= curMonth) continue
+      const k = slotKey(r.day)
+      const v = bySlot.get(k) ?? { spend: 0, impressions: 0, link_clicks: 0 }
+      for (const f of METRICS) v[f] += Number(r[f] ?? 0)
+      bySlot.set(k, v)
+    }
+    const totalsAll = Object.fromEntries(METRICS.map(f => [f, sum(rows, f)])) as Totals
+
+    // Прогноз: витрачено за завершені дні + темп останнього повного тижня × дні, що лишились (разом із сьогоднішнім)
+    let forecast: null | { value: number; done: number; doneDays: number; partial: number; left: number; perDay: number; from: string; to: string } = null
+    if (running && main.rows && (pace.rows || !paceMonth)) {
+      const seen = new Map<string, AccountSpend>()
+      for (const r of [...(main.rows ?? []), ...(pace.rows ?? [])]) if (ids.includes(r.account_id)) seen.set(r.account_id + r.day, r)
+      const all = [...seen.values()]
+      const from = addDays(today, -7)
+      const to = addDays(today, -1)
+      const perDay = all.filter(r => r.day >= from && r.day <= to).reduce((s2, r) => s2 + Number(r.spend), 0) / 7
+      const start = isYear(period) ? `${period}-01-01` : `${period}-01`
+      const end = isYear(period) ? `${period}-12-31` : `${period}-${String(daysIn(period)).padStart(2, '0')}`
+      const totalDays = Math.round((Date.parse(end) - Date.parse(start)) / 86_400_000) + 1
+      const doneDays = Math.round((Date.parse(today) - Date.parse(start)) / 86_400_000)
+      const done = rows.filter(r => r.day < today).reduce((s2, r) => s2 + Number(r.spend), 0)
+      const partial = rows.filter(r => r.day === today).reduce((s2, r) => s2 + Number(r.spend), 0)
+      const left = totalDays - doneDays
+      forecast = { value: done + perDay * left, done, doneDays, partial, left, perDay, from, to }
+    }
+
     return {
+      rates: rates(totalsAll, [...bySlot.values()]),
+      forecast,
       series,
       charts,
       running,
       totals: Object.fromEntries(METRICS.map(f => [f, sum(rows, f)])) as Record<Metric, number>,
-      perAccount: ACCOUNT_ORDER.map(id => sum(rows, 'spend', id)),
+      perAccount: ACCOUNT_ORDER.map(id => Object.fromEntries(METRICS.map(f => [f, sum(main.rows ?? [], f, id)])) as Record<Metric, number>),
+      bothSpend: sum(main.rows ?? [], 'spend'),
       cTotals: Object.fromEntries(METRICS.map(f => [f, sum(cSame, f)])) as Record<Metric, number>,
     }
-  }, [main.rows, other.rows, period, cmp, today, curMonth, curYear])
+  }, [main.rows, other.rows, pace.rows, paceMonth, period, cmp, today, curMonth, curYear, idsKey])
 
   const t = view.totals
   const c = view.cTotals
@@ -158,12 +244,68 @@ export default function DailySpend() {
   const name = periodName(period)
   const unit = isYear(period) ? 'по місяцях' : 'по днях'
   const cmpLabel = cmp ? periodName(cmp) : undefined
+  const accIdx = ACCOUNT_ORDER.indexOf(acc as (typeof ACCOUNT_ORDER)[number])
+  const title = accIdx >= 0 ? (view.series[0]?.label ?? `Кабінет ${accIdx + 1}`) : acc === 'cmp' ? 'Кабінети Meta поруч' : 'Обидва кабінети Meta'
+  const split = acc === 'cmp' ? 'кабінети поруч' : accIdx >= 0 ? `лише кабінет ${accIdx + 1}` : 'з розбивкою за кабінетами'
+  const pa = view.perAccount
+  const byAcc = (f: Metric, fmt: (n: number) => string) => pa.map((v, i) => `К${i + 1}: ${fmt(v[f])}`).join(' · ')
+  const cpm = (sp: number, im: number) => (im ? fmtUsd(Math.round((sp / im) * 100000) / 100) : '—')
+  const cpc = (sp: number, cl: number) => (cl ? fmtUsd(Math.round((sp / cl) * 100) / 100) : '—')
+
+  const rt = view.rates
+  const fc = view.forecast
+  const fcName = isYear(period) ? `${period} року` : MONTHS_GEN[Number(period.slice(5, 7)) - 1]
+  const rangeText = (r: readonly [number, number] | null, fmt: (n: number) => string) =>
+    r ? `${fmt(r[0])} → ${fmt(r[1])} ${isYear(period) ? 'по місяцях' : 'по днях'}` : '\u00a0'
+  const scope = acc === 'cmp' || acc === 'all' ? 'обидва кабінети' : `кабінет ${accIdx + 1}`
 
   return (
+    <>
+    <section className="kpis ds-kpis" aria-label={`Ефективність за ${name.toLowerCase()}, ${scope}`}>
+      <div className="kpi card">
+        <span className="kpi-label">CTR <span className="muted">· кліки / покази</span></span>
+        <span className="kpi-value">{ready && rt.ctr.value !== null ? pct2(rt.ctr.value) : '…'}</span>
+        <span className="kpi-sub">{ready ? rangeText(rt.ctr.range, pct2) : '\u00a0'}</span>
+      </div>
+      <div className="kpi card">
+        <span className="kpi-label">CPM <span className="muted">· за 1000 показів</span></span>
+        <span className="kpi-value">{ready && rt.cpm.value !== null ? usdC(rt.cpm.value) : '…'}</span>
+        <span className="kpi-sub">{ready ? rangeText(rt.cpm.range, usdC) : '\u00a0'}</span>
+      </div>
+      <div className="kpi card">
+        <span className="kpi-label">CPC <span className="muted">· за клік</span></span>
+        <span className="kpi-value">{ready && rt.cpc.value !== null ? usd3(rt.cpc.value) : '…'}</span>
+        <span className="kpi-sub">{ready ? rangeText(rt.cpc.range, usd3) : '\u00a0'}</span>
+      </div>
+    </section>
+
+    {view.running && (
+      <section className="card ds-forecast" aria-live="polite">
+        <div className="ds-fc-main">
+          <span className="ds-fc-label">Прогноз на кінець {fcName}</span>
+          <span className="ds-fc-value">{fc ? `≈ ${usd0(Math.round(fc.value))}` : '…'}</span>
+          <span className="muted small">{scope}</span>
+        </div>
+        {fc && (
+          <p className="ds-fc-text">
+            {fc.doneDays > 0 ? <>За {fmtNum(fc.doneDays)} {plural(fc.doneDays, 'день', 'дні', 'днів')}, що завершилися, витрачено <b>{usdC(fc.done)}</b></> : <>Перший день періоду</>}
+            {fc.partial > 0 && <> (плюс {usdC(fc.partial)} за неповний {Number(today.slice(8, 10))} {MONTHS_GEN[Number(today.slice(5, 7)) - 1]})</>}.{' '}
+            Попереду ще <b>{fmtNum(fc.left)} {plural(fc.left, 'день', 'дні', 'днів')}</b>. При темпі останнього повного тижня ({dm(fc.from)}–{dm(fc.to)}) — <b>{usd0(Math.round(fc.perDay))} на добу</b>{' '}
+            — {isYear(period) ? `${period} рік` : MONTHS_NOM[Number(period.slice(5, 7)) - 1]} закриється приблизно на <b>{usd0(Math.round(fc.value))}</b>.
+          </p>
+        )}
+      </section>
+    )}
+
     <section className="card">
       <div className="card-head ds-head">
-        <h3>Обидва кабінети Meta, $ <span className="muted small">· {unit}</span></h3>
+        <h3>{title}, $ <span className="muted small">· {unit}</span></h3>
         <div className="ds-controls">
+          <div className="seg ds-acc" role="group" aria-label="Кабінети">
+            {ACC_VIEWS.map(v => (
+              <button key={v.id} type="button" className={acc === v.id ? 'on' : ''} aria-pressed={acc === v.id} title={v.title} onClick={() => setAcc(v.id)}>{v.label}</button>
+            ))}
+          </div>
           <div className="ds-month">
             <button type="button" className="btn small icon-only" onClick={() => choosePeriod(shiftPeriod(period, -1))} disabled={!canPrev} aria-label="Попередній період">
               <Icon name="arrowLeft" size={16} />
@@ -180,7 +322,8 @@ export default function DailySpend() {
               <Icon name="arrowRight" size={16} />
             </button>
           </div>
-          <select className="ds-cmp" value={cmp} onChange={e => setCmp(e.target.value)} aria-label="Порівняти з періодом">
+          <select className="ds-cmp" value={cmp} onChange={e => setCmp(e.target.value)} aria-label="Порівняти з періодом" disabled={acc === 'cmp'}
+            title={acc === 'cmp' ? 'Порівняння періодів доступне в режимах «Разом» і «Кабінет 1/2»' : undefined}>
             <option value="">Без порівняння</option>
             {cmpOptions.map(p => <option key={p} value={p}>Порівняти з: {periodName(p).toLowerCase()}</option>)}
           </select>
@@ -190,20 +333,22 @@ export default function DailySpend() {
       <div className="ds-stats" aria-busy={main.loading && !ready}>
         <div className="ds-stat">
           <span className="ds-stat-label">Витрачено · {name.toLowerCase()}</span>
-          <span className="ds-stat-value">{ready ? fmtUsd(Math.round(t.spend * 100) / 100) : '…'}</span>
-          <span className="ds-stat-sub">{ready ? view.perAccount.map((v, i) => `К${i + 1}: ${usd0(Math.round(v))}`).join(' · ') : ' '}</span>
+          <span className="ds-stat-value">{ready ? fmtUsdCents(t.spend) : '…'}</span>
+          <span className="ds-stat-sub">{!ready ? ' ' : accIdx >= 0 ? `${view.bothSpend ? Math.round((t.spend / view.bothSpend) * 100) : 0}% від обох кабінетів` : byAcc('spend', v => usd0(Math.round(v)))}</span>
           {cmp && <span className="ds-stat-cmp">{cmpLine('spend', n => usd0(Math.round(n))) ?? 'Порівняння…'}</span>}
         </div>
         <div className="ds-stat">
           <span className="ds-stat-label">Покази</span>
           <span className="ds-stat-value">{ready ? fmtNum(t.impressions) : '…'}</span>
-          <span className="ds-stat-sub">{ready ? `CPM ${t.impressions ? fmtUsd(Math.round((t.spend / t.impressions) * 100000) / 100) : '—'}` : ' '}</span>
+          <span className="ds-stat-sub">{!ready ? ' ' : acc === 'cmp' ? byAcc('impressions', fmtNum) : `CPM ${cpm(t.spend, t.impressions)}`}</span>
+          {ready && acc === 'cmp' && <span className="ds-stat-sub">CPM {pa.map((v, i) => `К${i + 1} ${cpm(v.spend, v.impressions)}`).join(' · ')}</span>}
           {cmp && <span className="ds-stat-cmp">{cmpLine('impressions', fmtNum) ?? 'Порівняння…'}</span>}
         </div>
         <div className="ds-stat">
           <span className="ds-stat-label">Кліки за посиланням</span>
           <span className="ds-stat-value">{ready ? fmtNum(t.link_clicks) : '…'}</span>
-          <span className="ds-stat-sub">{ready ? `CTR ${pct(t.link_clicks, t.impressions)} · CPC ${t.link_clicks ? fmtUsd(Math.round((t.spend / t.link_clicks) * 100) / 100) : '—'}` : ' '}</span>
+          <span className="ds-stat-sub">{!ready ? ' ' : acc === 'cmp' ? byAcc('link_clicks', fmtNum) : `CTR ${pct(t.link_clicks, t.impressions)} · CPC ${cpc(t.spend, t.link_clicks)}`}</span>
+          {ready && acc === 'cmp' && <span className="ds-stat-sub">CPC {pa.map((v, i) => `К${i + 1} ${cpc(v.spend, v.link_clicks)}`).join(' · ')}</span>}
           {cmp && <span className="ds-stat-cmp">{cmpLine('link_clicks', fmtNum) ?? 'Порівняння…'}</span>}
         </div>
       </div>
@@ -213,10 +358,11 @@ export default function DailySpend() {
         compare={view.charts.spend.compare}
         compareLabel={cmpLabel}
         series={view.series}
+        grouped={acc === 'cmp'}
         height={260}
         format={usd0}
         emptyText={main.loading ? 'Завантаження з Meta…' : 'Немає витрат за цей період'}
-        ariaLabel={`Витрати Meta ${unit} за ${name} з розбивкою за кабінетами${cmpLabel ? `, порівняння з ${cmpLabel}` : ''}`}
+        ariaLabel={`Витрати Meta ${unit} за ${name} ${split}${cmpLabel ? `, порівняння з ${cmpLabel}` : ''}`}
       />
 
       <div className="ds-sub">
@@ -226,12 +372,13 @@ export default function DailySpend() {
             data={view.charts.impressions.data}
             compare={view.charts.impressions.compare}
             series={view.series}
+            grouped={acc === 'cmp'}
             height={170}
             legend={false}
             format={n => fmtNum(n)}
             tickFormat={compact}
             emptyText={main.loading ? 'Завантаження…' : 'Немає показів'}
-            ariaLabel={`Покази ${unit} за ${name} з розбивкою за кабінетами`}
+            ariaLabel={`Покази ${unit} за ${name}, ${split}`}
           />
         </div>
         <div>
@@ -240,12 +387,13 @@ export default function DailySpend() {
             data={view.charts.link_clicks.data}
             compare={view.charts.link_clicks.compare}
             series={view.series}
+            grouped={acc === 'cmp'}
             height={170}
             legend={false}
             format={n => fmtNum(n)}
             tickFormat={compact}
             emptyText={main.loading ? 'Завантаження…' : 'Немає кліків'}
-            ariaLabel={`Кліки за посиланням ${unit} за ${name} з розбивкою за кабінетами`}
+            ariaLabel={`Кліки за посиланням ${unit} за ${name}, ${split}`}
           />
         </div>
       </div>
@@ -253,5 +401,6 @@ export default function DailySpend() {
         <p className="muted small ds-note">Не вдалося оновити з Meta: {main.error ?? other.error}{main.rows ? ' · показано збережені дані' : ''}</p>
       )}
     </section>
+    </>
   )
 }
