@@ -2,9 +2,11 @@ import { useCallback, useEffect, useState } from 'react'
 import { supabase } from '../supabase'
 import type { Launch } from '../types'
 
-/** Картка запуску доступна для таблиці 2026 року з датою старту РК від 01.09.2026. */
+/** Картка запуску доступна для таблиці 2026 року, якщо старт РК або сама подія — від 01.09.2026
+ *  (довгі кампанії, запущені раніше, з подією восени — теж). */
 export const CARD_FROM = '2026-09-01'
-export const hasCard = (l: Pick<Launch, 'year' | 'start_date'>) => l.year === 2026 && !!l.start_date && l.start_date >= CARD_FROM
+export const hasCard = (l: Pick<Launch, 'year' | 'start_date' | 'event_date'>) =>
+  l.year === 2026 && ((!!l.start_date && l.start_date >= CARD_FROM) || (!!l.event_date && l.event_date >= CARD_FROM))
 export const cardHref = (id: number) => `#launch/${id}`
 
 export interface LaunchStats {
