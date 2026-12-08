@@ -1,4 +1,5 @@
-// Оновлення колонки «Витрачено» з Meta Ads для майбутніх подій і тих, що минули за останні RECENT_DAYS днів.
+// Оновлення з Meta Ads для майбутніх подій і тих, що минули за останні RECENT_DAYS днів:
+// «Витрачено», перший і останній день з показами, статус групи в кабінеті.
 // Викликати можуть власник і редактори. Токен Meta (ads_read) — у секреті META_ACCESS_TOKEN.
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts'
 import { createClient } from 'jsr:@supabase/supabase-js@2'
@@ -25,6 +26,24 @@ const ACCOUNTS: [RegExp, string][] = [
 
 type Row = { adset_id?: string; spend?: string }
 
+/** Паралельно виконує задачі, не більше `n` одночасно. */
+async function pool<T>(items: T[], n: number, fn: (x: T) => Promise<void>) {
+  let i = 0
+  await Promise.all(Array.from({ length: Math.min(n, items.length) }, async () => {
+    while (i < items.length) await fn(items[i++])
+  }))
+}
+
+/** Запит до Graph API з тайм-аутом: зависла відповідь Meta не повинна з'їсти ліміт функції. */
+async function graph(url: string): Promise<{ ok: boolean; status: number; body: any }> {
+  try {
+    const res = await fetch(url, { signal: AbortSignal.timeout(40_000) })
+    return { ok: res.ok, status: res.status, body: await res.json() }
+  } catch (e) {
+    return { ok: false, status: 0, body: { error: { message: `Meta не відповіла: ${(e as Error).message}` } } }
+  }
+}
+
 /** Витрати за весь час по групах оголошень: id -> USD (групи без показів у відповідь не потрапляють). */
 async function fetchSpend(ids: string[], token: string) {
   const spend = new Map<string, number>()
@@ -36,36 +55,156 @@ async function fetchSpend(ids: string[], token: string) {
     else byAccount.set(acc, [...(byAccount.get(acc) ?? []), id])
   }
 
-  for (const [acc, list] of byAccount) {
-    for (let i = 0; i < list.length; i += CHUNK) {
-      const part = list.slice(i, i + CHUNK)
-      const params = new URLSearchParams({
-        level: 'adset',
-        date_preset: 'maximum',
-        fields: 'adset_id,spend',
-        filtering: JSON.stringify([{ field: 'adset.id', operator: 'IN', value: part }]),
-        limit: '500',
-        access_token: token,
-      })
-      let next: string | null = `${GRAPH}/act_${acc}/insights?${params}`
-      while (next) {
-        const res = await fetch(next)
-        const body = await res.json()
-        if (!res.ok) {
-          if (body?.error?.code === 190) throw new Error('Токен Meta недійсний або прострочений — оновіть секрет META_ACCESS_TOKEN')
-          const error = body?.error?.message ?? `HTTP ${res.status}`
-          for (const id of part) failed.push({ id, error })
-          break
-        }
-        for (const r of (body.data ?? []) as Row[]) if (r.adset_id) spend.set(r.adset_id, Number(r.spend ?? 0))
-        next = body.paging?.next ?? null
+  const jobs: { acc: string; part: string[] }[] = []
+  for (const [acc, list] of byAccount) for (let i = 0; i < list.length; i += CHUNK) jobs.push({ acc, part: list.slice(i, i + CHUNK) })
+  let tokenError = false
+  await pool(jobs, 4, async ({ acc, part }) => {
+    const params = new URLSearchParams({
+      level: 'adset',
+      date_preset: 'maximum',
+      fields: 'adset_id,spend',
+      filtering: JSON.stringify([{ field: 'adset.id', operator: 'IN', value: part }]),
+      limit: '500',
+      access_token: token,
+    })
+    let next: string | null = `${GRAPH}/act_${acc}/insights?${params}`
+    while (next) {
+      const res = await graph(next)
+      const body = res.body
+      if (!res.ok) {
+        if (body?.error?.code === 190) tokenError = true
+        const error = body?.error?.message ?? `HTTP ${res.status}`
+        for (const id of part) failed.push({ id, error })
+        return
       }
+      for (const r of (body.data ?? []) as Row[]) if (r.adset_id) spend.set(r.adset_id, Number(r.spend ?? 0))
+      next = body.paging?.next ?? null
     }
-  }
+  })
+  if (tokenError) throw new Error('Токен Meta недійсний або прострочений — оновіть секрет META_ACCESS_TOKEN')
   return { spend, failed }
 }
 
+type AdsetInfo = {
+  effective_status?: string
+  configured_status?: string
+  start_time?: string
+  end_time?: string
+  campaign?: { effective_status?: string }
+  learning_stage_info?: { status?: string }
+}
+
+/** Налаштування груп: id -> дані; групи, яких немає в кабінеті (помилка 100), — у missing. */
+async function fetchAdsets(ids: string[], token: string, deadline: number) {
+  const info = new Map<string, AdsetInfo>()
+  const missing = new Set<string>()
+  const fields = 'effective_status,configured_status,start_time,end_time,campaign{effective_status},learning_stage_info{status}'
+  const one = async (id: string) => {
+    if (Date.now() > deadline) return
+    const res = await graph(`${GRAPH}/${id}?${new URLSearchParams({ fields, access_token: token })}`)
+    const body = res.body
+    if (res.ok) info.set(id, body)
+    else if (body?.error?.code === 100) missing.add(id) // групу видалено або немає доступу
+  }
+  const parts: string[][] = []
+  for (let i = 0; i < ids.length; i += 50) parts.push(ids.slice(i, i + 50))
+  let tokenError = false
+  await pool(parts, 4, async part => {
+    if (Date.now() > deadline) return
+    const res = await graph(`${GRAPH}/?${new URLSearchParams({ ids: part.join(','), fields, access_token: token })}`)
+    const body = res.body
+    if (res.ok) {
+      for (const id of part) if (body[id]) info.set(id, body[id])
+    } else if (body?.error?.code === 190) tokenError = true
+    // Пакет падає через одну недоступну групу — тоді поштучно
+    else await pool(part, 10, one)
+  })
+  if (tokenError) throw new Error('Токен Meta недійсний або прострочений — оновіть секрет META_ACCESS_TOKEN')
+  return { info, missing }
+}
+
+/**
+ * Перший і останній день з показами по групах. Щоб уміститися в ліміт часу функції, денну статистику
+ * беремо не за весь час, а від уже відомої дати першого показу (мінус тиждень запасу); групи без неї — за весь час.
+ * Пакети йдуть паралельно; що не встигло до `deadline` — пропускаємо (дати лишаються як були).
+ */
+async function fetchImpressionDays(ids: string[], knownFirst: Map<string, string | null>, token: string, deadline: number) {
+  const days = new Map<string, { first: string; last: string }>()
+  let incomplete = 0
+  const byAccount = new Map<string, string[]>()
+  for (const id of ids) {
+    const acc = ACCOUNTS.find(([re]) => re.test(id))?.[1]
+    if (acc) byAccount.set(acc, [...(byAccount.get(acc) ?? []), id])
+  }
+  const DAY_CHUNK = 40
+  const jobs: { acc: string; part: string[]; since: string | null }[] = []
+  for (const [acc, list] of byAccount) {
+    // Сортуємо за відомою датою першого показу — тоді вікна пакетів вузькі
+    const sorted = [...list].sort((a, b) => (knownFirst.get(a) ?? '').localeCompare(knownFirst.get(b) ?? ''))
+    for (let i = 0; i < sorted.length; i += DAY_CHUNK) {
+      const part = sorted.slice(i, i + DAY_CHUNK)
+      const firsts = part.map(id => knownFirst.get(id))
+      const since = firsts.some(f => !f) ? null : new Date(Date.parse(firsts.sort()[0]!) - 7 * 86_400_000).toISOString().slice(0, 10)
+      jobs.push({ acc, part, since })
+    }
+  }
+  const until = new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Kyiv' })
+  await pool(jobs, 6, async ({ acc, part, since }) => {
+    const local = new Map<string, { first: string; last: string }>()
+    let next: string | null = `${GRAPH}/act_${acc}/insights?${new URLSearchParams({
+      level: 'adset',
+      ...(since ? { time_range: JSON.stringify({ since, until }) } : { date_preset: 'maximum' }),
+      time_increment: '1',
+      fields: 'adset_id,impressions',
+      filtering: JSON.stringify([{ field: 'adset.id', operator: 'IN', value: part }]),
+      limit: '1000',
+      access_token: token,
+    })}`
+    while (next) {
+      if (Date.now() > deadline) return void incomplete++
+      const res = await graph(next)
+      const body = res.body
+      if (!res.ok) return void incomplete++
+      for (const r of body.data ?? []) {
+        if (!r.adset_id || !(Number(r.impressions) > 0)) continue
+        const d = local.get(r.adset_id)
+        if (!d) local.set(r.adset_id, { first: r.date_start, last: r.date_start })
+        else {
+          if (r.date_start < d.first) d.first = r.date_start
+          if (r.date_start > d.last) d.last = r.date_start
+        }
+      }
+      next = body.paging?.next ?? null
+    }
+    for (const [id, d] of local) days.set(id, d)
+  })
+  return { days, incomplete }
+}
+
+/** Статус групи у форматі колонки «Статус групи у кабінеті META». */
+function statusText(a: AdsetInfo | undefined, missing: boolean): string | null {
+  if (missing) return 'Не знайдено в кабінеті'
+  if (!a) return null
+  const eff = a.effective_status
+  const now = Date.now()
+  const ended = a.end_time ? Date.parse(a.end_time) < now : false
+  if (eff === 'ARCHIVED') return 'Стоп (Статус показа: В архиве)'
+  if (eff === 'DELETED') return 'Стоп (Статус показа: Удалено)'
+  if (a.configured_status === 'PAUSED' || eff === 'PAUSED' || eff === 'ADSET_PAUSED') return 'Стоп (Статус показа: Выкл.)'
+  if (ended) return 'Стоп (Статус показа: Завершена)'
+  if (eff === 'CAMPAIGN_PAUSED' || a.campaign?.effective_status === 'PAUSED') return 'Стоп (Статус показа: Показ кампании прекращен)'
+  if (eff === 'ACTIVE') {
+    if (a.start_time && Date.parse(a.start_time) > now) return 'Активна (Статус показа: Запланирована)'
+    if (a.learning_stage_info?.status === 'LEARNING') return 'Активна (Статус показа: Обучение)'
+    return 'Активна (Статус показа: Активно)'
+  }
+  if (eff === 'WITH_ISSUES' || eff === 'DISAPPROVED') return `Стоп (Статус показа: ${eff === 'DISAPPROVED' ? 'Отклонено' : 'Ошибка'})`
+  if (eff === 'PENDING_REVIEW' || eff === 'IN_PROCESS') return 'Активна (Статус показа: На проверке)'
+  return eff ? `Стоп (Статус показа: ${eff})` : null
+}
+
 Deno.serve(async req => {
+  const started = Date.now()
   if (req.method === 'OPTIONS') return new Response('ok', { headers: cors })
   if (req.method !== 'POST') return json({ error: 'Method not allowed' }, 405)
 
@@ -87,16 +226,35 @@ Deno.serve(async req => {
   const from = new Date(Date.parse(today) - RECENT_DAYS * 86_400_000).toISOString().slice(0, 10)
   const { data: rows, error } = await admin
     .from('launches')
-    .select('id, row_no, source, event_name, city, event_date, adset_id, spent_usd')
+    .select('id, row_no, source, event_name, city, event_date, adset_id, spent_usd, meta_status, first_impression_date, last_impression_date')
     .gte('event_date', from)
     .not('adset_id', 'is', null)
     .neq('adset_id', '')
   if (error) return json({ error: error.message }, 500)
 
   const ids = [...new Set(rows.map(r => r.adset_id!.trim()).filter(id => /^\d{10,20}$/.test(id)))]
-  let result
+  const knownFirst = new Map<string, string | null>()
+  for (const r of rows) {
+    const id = r.adset_id!.trim()
+    const f = r.first_impression_date as string | null
+    // Одна група на кілька запусків: беремо найранішу дату; якщо хоч в одному її немає — невідома
+    if (!knownFirst.has(id)) knownFirst.set(id, f)
+    else {
+      const prev = knownFirst.get(id)
+      knownFirst.set(id, prev && f ? (prev < f ? prev : f) : null)
+    }
+  }
+  const deadline = started + 90_000 // ліміт функції ~150 с: лишаємо час на запис у базу
+  let result: Awaited<ReturnType<typeof fetchSpend>>
+  let adsets: Awaited<ReturnType<typeof fetchAdsets>>
+  let impressions: Awaited<ReturnType<typeof fetchImpressionDays>>
   try {
-    result = await fetchSpend(ids, token)
+    const timed = <T,>(name: string, p: Promise<T>) => p.finally(() => console.log(`${name}: ${Date.now() - started} ms`))
+    ;[result, adsets, impressions] = await Promise.all([
+      timed('spend', fetchSpend(ids, token)),
+      timed('adsets', fetchAdsets(ids, token, deadline)),
+      timed('days', fetchImpressionDays(ids, knownFirst, token, deadline)),
+    ])
   } catch (e) {
     return json({ error: (e as Error).message }, 502)
   }
@@ -107,24 +265,51 @@ Deno.serve(async req => {
   let total = 0
   let before = 0
   let noImpressions = 0
+  const statusChanges: (ReturnType<typeof snap> & { from: string | null; to: string })[] = []
+  let datesUpdated = 0
+  const days = impressions.days
+  const patches: { id: number; patch: Record<string, unknown> }[] = []
   for (const r of rows) {
     const id = r.adset_id!.trim()
-    if (result.failed.some(f => f.id === id)) continue
-    // Немає рядка в статистиці = показів ще не було; наявну ненульову суму не затираємо
-    const v = result.spend.get(id)
-    if (v === undefined && Number(r.spent_usd) > 0) continue
-    if (v === undefined) noImpressions++
-    const spent = Math.round((v ?? 0) * 100) / 100
-    total += spent
-    before += Number(r.spent_usd ?? 0)
-    const patch: Record<string, unknown> = { spent_synced_at: now }
-    if (Number(r.spent_usd) !== spent || r.spent_usd === null) {
-      patch.spent_usd = spent
-      changes.push({ ...snap(r), from: r.spent_usd === null ? null : Number(r.spent_usd), to: spent })
+    const patch: Record<string, unknown> = {}
+
+    // Статус групи і дні з показами
+    const st = statusText(adsets.info.get(id), adsets.missing.has(id))
+    if (st && st !== r.meta_status) {
+      patch.meta_status = st
+      statusChanges.push({ ...snap(r), from: r.meta_status, to: st })
     }
-    const { error: upErr } = await admin.from('launches').update(patch).eq('id', r.id)
-    if (upErr) return json({ error: upErr.message }, 500)
+    const d = days.get(id)
+    if (d && (d.first !== r.first_impression_date || d.last !== r.last_impression_date)) {
+      patch.first_impression_date = d.first
+      patch.last_impression_date = d.last
+      datesUpdated++
+    }
+
+    // Витрати. Немає рядка в статистиці = показів ще не було; наявну ненульову суму не затираємо
+    const spendFailed = result.failed.some(f => f.id === id)
+    const v = result.spend.get(id)
+    if (!spendFailed && !(v === undefined && Number(r.spent_usd) > 0)) {
+      if (v === undefined) noImpressions++
+      const spent = Math.round((v ?? 0) * 100) / 100
+      total += spent
+      before += Number(r.spent_usd ?? 0)
+      patch.spent_synced_at = now
+      if (Number(r.spent_usd) !== spent || r.spent_usd === null) {
+        patch.spent_usd = spent
+        changes.push({ ...snap(r), from: r.spent_usd === null ? null : Number(r.spent_usd), to: spent })
+      }
+    }
+    if (Object.keys(patch).length) patches.push({ id: r.id, patch })
   }
+  // Запис пачками паралельно (послідовно сотні update'ів — десятки секунд)
+  let upErr: string | null = null
+  await pool(patches, 10, async ({ id, patch }) => {
+    const { error } = await admin.from('launches').update(patch).eq('id', id)
+    if (error) upErr = error.message
+  })
+  if (upErr) return json({ error: upErr }, 500)
+  console.log(`saved ${patches.length}: ${Date.now() - started} ms`)
 
   if (ids.length && result.failed.length === ids.length)
     return json({ error: `Meta не повернула дані: ${result.failed[0].error}`, failed: result.failed }, 502)
@@ -143,6 +328,10 @@ Deno.serve(async req => {
     delta: round(total - before),
     changes,
     failed,
+    status_updated: statusChanges.length,
+    status_changes: statusChanges,
+    dates_updated: datesUpdated,
+    dates_incomplete: impressions.incomplete > 0,
     synced_at: now,
   }
 
@@ -151,7 +340,7 @@ Deno.serve(async req => {
     user_id: caller.id,
     actor_email: me?.email ?? caller.email,
     action: 'spend.refresh',
-    details: { ...report, failed: failed.length, changes: changes.slice(0, 200), failed_items: failed.slice(0, 50) },
+    details: { ...report, failed: failed.length, changes: changes.slice(0, 200), failed_items: failed.slice(0, 50), status_changes: statusChanges.slice(0, 200) },
   })
   if (logErr) console.error('activity_log', logErr.message)
   return json(report)

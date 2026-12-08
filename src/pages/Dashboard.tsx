@@ -6,7 +6,6 @@ import type { LaunchesIntent } from './Launches'
 import { Icon } from '../components/Icon'
 import { BUDGET_CATEGORIES, budgetCategory } from '../lib/budget'
 import { useAccountSpend } from '../lib/accountSpend'
-import DailySpend from '../components/DailySpend'
 
 function group(rows: Launch[], key: (l: Launch) => string | null, val: (l: Launch) => number = () => 1) {
   const m = new Map<string, number>()
@@ -322,9 +321,6 @@ export default function Dashboard({ rows: rawRows, loading, onOpenLaunches }: { 
           <button className="btn small" onClick={() => onOpenLaunches()}>Відкрити таблицю запусків <Icon name="arrowRight" size={16} /></button>
         </section>
       )}
-
-      <h2 className="section-title">Динаміка витрат</h2>
-      <DailySpend />
 
       <h2 className="section-title">Витрати Meta</h2>
 

@@ -271,7 +271,7 @@ export default function Launches({ rows: allRows, loading, canEdit, update, crea
               disabled={syncing}
               onClick={syncSpend}
               aria-label="Оновити витрати з Meta Ads"
-              title={'Підтягнути фактичні витрати з Meta Ads для майбутніх подій і тих, що минули за останні 14 днів' + (lastSync ? `\nОстаннє оновлення: ${fmtDateTime(lastSync)}` : '')}
+              title={'Підтягнути з Meta Ads фактичні витрати, статус групи оголошень і дати першого/останнього показу — для майбутніх подій і тих, що минули за останні 14 днів' + (lastSync ? `\nОстаннє оновлення: ${fmtDateTime(lastSync)}` : '')}
             >
               <Icon name="refresh" className={syncing ? 'spin' : undefined} /><span className="hide-sm">{syncing ? 'Оновлюю…' : 'Оновити витрати'}</span>
             </button>

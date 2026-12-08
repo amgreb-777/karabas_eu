@@ -10,14 +10,16 @@ import Launches, { type LaunchesIntent } from './pages/Launches'
 import LaunchCard from './pages/LaunchCard'
 import Team from './pages/Team'
 import Activity from './pages/Activity'
+import Dynamics from './pages/Dynamics'
 import { logSessionStart } from './lib/activity'
 import SetPassword from './pages/SetPassword'
 import { Icon } from './components/Icon'
 import { THEME_LABEL, useTheme } from './lib/theme'
 
-type Tab = 'dashboard' | 'launches' | 'team' | 'activity'
-const TABS: { id: Tab; label: string; icon: Parameters<typeof Icon>[0]['name'] }[] = [
+type Tab = 'dashboard' | 'dynamics' | 'launches' | 'team' | 'activity'
+const TABS: { id: Tab; label: string; short?: string; icon: Parameters<typeof Icon>[0]['name'] }[] = [
   { id: 'dashboard', label: 'Дашборд', icon: 'chart' },
+  { id: 'dynamics', label: 'Динаміка помісячно', short: 'Динаміка', icon: 'trend' },
   { id: 'launches', label: 'Запуски', icon: 'table' },
   { id: 'team', label: 'Команда', icon: 'users' },
   { id: 'activity', label: 'Журнал', icon: 'activity' },
@@ -161,6 +163,8 @@ export default function App() {
           <div className="empty-state card"><h2>Помилка завантаження</h2><p>{data.error}</p><button className="btn" onClick={data.reload}>Спробувати ще</button></div>
         ) : current === 'dashboard' ? (
           <Dashboard rows={data.rows} loading={data.loading} onOpenLaunches={i => go('launches', i ?? null)} />
+        ) : current === 'dynamics' ? (
+          <Dynamics />
         ) : current === 'launches' ? (
           <>
             {cardId !== null && (
@@ -196,7 +200,7 @@ export default function App() {
         {tabs.map(t => (
           <button key={t.id} className={current === t.id ? 'active' : ''} onClick={() => go(t.id)}>
             <Icon name={t.icon} />
-            <span>{t.label}</span>
+            <span>{t.short ?? t.label}</span>
           </button>
         ))}
       </nav>
