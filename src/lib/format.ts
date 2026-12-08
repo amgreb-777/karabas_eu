@@ -1,4 +1,5 @@
 import type { Launch } from '../types'
+import { kyivDate } from './metaStatus'
 
 export const MONTHS_SHORT = ['січ', 'лют', 'бер', 'квіт', 'трав', 'черв', 'лип', 'серп', 'вер', 'жовт', 'лист', 'груд']
 export const MONTHS_FULL = ['Січень', 'Лютий', 'Березень', 'Квітень', 'Травень', 'Червень', 'Липень', 'Серпень', 'Вересень', 'Жовтень', 'Листопад', 'Грудень']
@@ -124,6 +125,7 @@ export function toCsv(rows: Launch[]): string {
     ['Посилання в оголошенні (Meta)', l => l.meta_ad_link],
     ['Перший день з показами', l => fmtDate(l.first_impression_date)],
     ['Останній день з показами', l => fmtDate(l.last_impression_date)],
+    ['Планове завершення (Meta)', l => (l.adset_end ? fmtDate(kyivDate(l.adset_end)) : null)],
     ['Витрачено, $', l => l.spent_usd],
     ['Примітка Meta', l => l.meta_comment],
   ]

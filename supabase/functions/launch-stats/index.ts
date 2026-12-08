@@ -141,6 +141,8 @@ Deno.serve(async req => {
       purchases: total ? purchases(total.actions) : 0,
       error: null,
     })
+    // Планове завершення — і в рядок запуску, щоб бачити його в загальній таблиці
+    await admin.from('launches').update({ adset_end: info.end_time ? new Date(info.end_time).toISOString() : null }).eq('id', launch_id)
     return json({ ok: true, days: daily.length })
   } catch (e) {
     const msg = (e as Error).message
