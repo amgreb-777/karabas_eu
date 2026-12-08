@@ -25,6 +25,57 @@ export interface LaunchStats {
   synced_at: string
 }
 
+/** Налаштування групи оголошень (готові рядки «назва — значення») і сирі дані Meta. */
+export interface AdsetDetails {
+  id: string
+  name: string | null
+  status: string | null
+  effective_status: string | null
+  campaign: { id: string; name: string } | null
+  settings: [string, string][]
+  raw: unknown
+}
+
+export interface AdMedia { url: string; kind: 'image' | 'video' }
+
+/** Одне оголошення групи: статус, крео (тексти, посилання, медіа) і статистика за весь час. */
+export interface AdItem {
+  id: string
+  name: string | null
+  status: string | null
+  effective_status: string | null
+  created_time: string | null
+  updated_time: string | null
+  issues: string[]
+  review: string[]
+  preview_link: string | null
+  stats: { spend: number; impressions: number; reach: number; frequency: number; link_clicks: number; purchases: number } | null
+  creative: {
+    id: string | null
+    name: string | null
+    type: 'image' | 'video' | 'carousel' | 'dynamic' | 'post'
+    texts: string[]
+    headlines: string[]
+    descriptions: string[]
+    links: string[]
+    url_tags: string | null
+    ctas: string[]
+    media: AdMedia[]
+    post_link: string | null
+    instagram_link: string | null
+    video_links: string[]
+  }
+}
+
+export interface LaunchAds {
+  launch_id: number
+  adset_id: string | null
+  adset: AdsetDetails | null
+  ads: AdItem[]
+  error: string | null
+  synced_at: string
+}
+
 export interface DailyStat {
   day: string
   spend: number
@@ -84,6 +135,31 @@ export function useLaunchCard(launch: Launch | undefined) {
     }
   }, [id, loadStats])
 
+  // Оголошення групи: кеш у launch_ads, оновлення через adset-ads (посилання на картинки Meta живуть обмежений час)
+  const [ads, setAds] = useState<LaunchAds | null>(null)
+  const [adsSyncing, setAdsSyncing] = useState(false)
+  const [adsErr, setAdsErr] = useState<string | null>(null)
+  const loadAds = useCallback(async () => {
+    if (!id) return null
+    const { data } = await supabase.from('launch_ads').select('*').eq('launch_id', id).maybeSingle()
+    const row = (data as LaunchAds | null) ?? null
+    setAds(row)
+    return row
+  }, [id])
+  const refreshAds = useCallback(async () => {
+    if (!id) return
+    setAdsSyncing(true)
+    setAdsErr(null)
+    try {
+      await invoke('adset-ads', { launch_id: id })
+    } catch (e) {
+      setAdsErr((e as Error).message)
+    } finally {
+      await loadAds()
+      setAdsSyncing(false)
+    }
+  }, [id, loadAds])
+
   /** Вимкнути (PAUSED) або увімкнути (ACTIVE) групу оголошень у Meta. Повертає новий статус Meta. */
   const setAdsetStatus = useCallback(async (status: 'PAUSED' | 'ACTIVE') => {
     if (!id) return null
@@ -96,18 +172,23 @@ export function useLaunchCard(launch: Launch | undefined) {
     if (!id) return
     let alive = true
     setLoaded(false)
-    setStats(null); setDaily([]); setStatsErr(null)
+    setStats(null); setDaily([]); setStatsErr(null); setAds(null); setAdsErr(null)
     loadStats().then(st => {
       if (!alive) return
       setLoaded(true)
       const stale = !st || Date.now() - new Date(st.synced_at).getTime() > STALE_MS
       if (stale && launch?.adset_id) refreshStats()
     })
+    loadAds().then(a => {
+      if (!alive) return
+      const stale = !a || Date.now() - new Date(a.synced_at).getTime() > STALE_MS
+      if (stale && launch?.adset_id) refreshAds()
+    })
     return () => { alive = false }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id])
 
-  return { stats, daily, loaded, syncing, statsErr, refreshStats, setAdsetStatus }
+  return { stats, daily, loaded, syncing, statsErr, refreshStats, setAdsetStatus, ads, adsSyncing, adsErr, refreshAds }
 }
 
 /** Рядки без показів на краях (Meta інколи повертає нулі після зупинки) відкидаємо. */
