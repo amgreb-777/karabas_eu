@@ -1,8 +1,10 @@
 // Продаж квитків по подіях зі звіту продажів Karabas (sale.karabas.com, «Загальний звіт» за посиланням).
 // Забирає таблицю звіту, зіставляє кожен рядок (подія · дата · місто) із запусками і пише в launches:
 // tickets_sold = «Разом, шт» (продано + у реалізації, сума по сеансах), tickets_detail, tickets_synced_at.
-// Посилання на звіт — у app_settings.sales_report_url (або секреті SALES_REPORT_URL). Викликати можуть власник і редактори.
-// Тіло: {} | { "dry_run": true } — лише показати зіставлення без запису | { "report_url": "…" } — власник змінює посилання.
+// Звітів може бути кілька: посилання — у app_settings.sales_report_urls (JSON-масив). Однакові рядки з різних звітів
+// не дублюються. Викликати можуть власник і редактори.
+// Тіло: {} | { "dry_run": true } — лише показати зіставлення без запису
+//       | { "add_report_url": "…" } / { "remove_report_url": "…" } — власник змінює список звітів.
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts'
 import { createClient } from 'jsr:@supabase/supabase-js@2'
 
@@ -42,7 +44,7 @@ const SESSION = /\((\d\d)\.(\d\d)\.(\d{4})(?: (\d\d:\d\d))?\),\s*(.+)$/
 const amount = (s: string) => Number(s.replace(/[\s\u00a0]/g, '').replace(',', '.')) || 0
 
 /** Таблиця звіту: Подія | Захід | Валюта | Організатор | Продано, шт | Сума | У реалізації, шт | Сума | Знижка бонуси | Знижка промокод | Разом, шт | Разом */
-function parseReport(html: string): { rows: SaleRow[]; meta: Record<string, string> } {
+function parseReport(html: string): { rows: SaleRow[]; meta: Record<string, string>; listed: string[] } {
   const tables = html.match(/<table[\s\S]*?<\/table>/gi) ?? []
   const meta: Record<string, string> = {}
   let rows: SaleRow[] = []
@@ -68,19 +70,37 @@ function parseReport(html: string): { rows: SaleRow[]; meta: Record<string, stri
       }]
     })
   }
-  // Події з фільтра звіту, яких немає в таблиці, — продажів ще не було (0 шт)
-  const seen = new Set(rows.map(r => r.session))
-  for (const ses of (meta['Мероприятия'] ?? '').split(/;\s+/)) {
-    const m = SESSION.exec(ses.trim())
-    if (!m || seen.has(ses.trim())) continue
-    seen.add(ses.trim())
-    rows.push({
-      title: ses.split(' (')[0].split(', ')[0], session: ses.trim(), date: `${m[3]}-${m[2]}-${m[1]}`, time: m[4] ?? null, city: m[5], organizer: '',
+  const listed = (meta['Мероприятия'] ?? '').split(/;\s+/).map(x => x.trim()).filter(Boolean)
+  for (const k of Object.keys(meta)) meta[k] = meta[k].slice(0, 300)
+  return { rows, meta, listed }
+}
+
+/** Об’єднання кількох звітів: однаковий рядок (той самий сеанс, організатор і цифри) з різних звітів береться один раз;
+ *  події з фільтрів звітів, яких немає в жодній таблиці, — продажів ще не було (0 шт). */
+function mergeReports(parts: { rows: SaleRow[]; listed: string[] }[]): SaleRow[] {
+  const key = (r: SaleRow) => [r.session, r.organizer, r.sold, r.reserved, r.qty, r.sum].join('|')
+  const out: SaleRow[] = []
+  const have = new Map<string, number>()
+  for (const p of parts) {
+    const occ = new Map<string, SaleRow[]>()
+    for (const r of p.rows) occ.set(key(r), [...(occ.get(key(r)) ?? []), r])
+    for (const [k, rs] of occ) {
+      const extra = rs.slice(have.get(k) ?? 0)
+      out.push(...extra)
+      have.set(k, Math.max(have.get(k) ?? 0, rs.length))
+    }
+  }
+  const seen = new Set(out.map(r => r.session))
+  for (const ses of parts.flatMap(p => p.listed)) {
+    const m = SESSION.exec(ses)
+    if (!m || seen.has(ses)) continue
+    seen.add(ses)
+    out.push({
+      title: ses.split(' (')[0].split(', ')[0], session: ses, date: `${m[3]}-${m[2]}-${m[1]}`, time: m[4] ?? null, city: m[5], organizer: '',
       sold: 0, sold_sum: 0, reserved: 0, reserved_sum: 0, qty: 0, sum: 0,
     })
   }
-  for (const k of Object.keys(meta)) meta[k] = meta[k].slice(0, 300)
-  return { rows, meta }
+  return out
 }
 
 // Латинські i/I з таблиць («Макарiв») → кириличні, апострофи й лапки геть, «Первомайск» = «Первомайськ»
@@ -150,29 +170,46 @@ Deno.serve(async req => {
 
   const body = await req.json().catch(() => ({}))
   const dry = body?.dry_run === true
-  // Нове посилання на звіт може зберегти власник: { "report_url": "https://sale.karabas.com/Link.aspx?view=…" }
-  if (typeof body?.report_url === 'string') {
-    if (me.role !== 'owner') return json({ error: 'Змінити посилання на звіт може лише власник' }, 403)
-    let u: URL
-    try { u = new URL(body.report_url) } catch { return json({ error: 'Некоректне посилання' }, 400) }
-    if (u.protocol !== 'https:' || u.hostname !== 'sale.karabas.com') return json({ error: 'Потрібне посилання на звіт sale.karabas.com' }, 400)
-    const { error } = await admin.from('app_settings').upsert({ key: 'sales_report_url', value: u.toString(), updated_at: new Date().toISOString() })
-    if (error) return json({ error: error.message }, 500)
-  }
-  const { data: setting } = await admin.from('app_settings').select('value').eq('key', 'sales_report_url').maybeSingle()
-  const url = Deno.env.get('SALES_REPORT_URL') || setting?.value
-  if (!url) return json({ error: 'Не налаштовано посилання на звіт продажів sale.karabas.com' }, 500)
+  // Список звітів (раніше — одне посилання sales_report_url)
+  const { data: settings } = await admin.from('app_settings').select('key, value').in('key', ['sales_report_urls', 'sales_report_url'])
+  let urls: string[] = []
+  try { urls = JSON.parse(settings?.find(x => x.key === 'sales_report_urls')?.value ?? '[]') } catch { urls = [] }
+  const legacy = settings?.find(x => x.key === 'sales_report_url')?.value
+  if (legacy && !urls.includes(legacy)) urls.unshift(legacy)
 
-  let html: string
-  try {
-    const res = await fetch(url, { signal: AbortSignal.timeout(60_000), headers: { 'User-Agent': 'Mozilla/5.0 (karabas-launches)' } })
-    if (!res.ok) return json({ ok: false, error: `Звіт продажів недоступний: HTTP ${res.status}` })
-    html = await res.text()
-  } catch (e) {
-    return json({ ok: false, error: 'Не вдалося завантажити звіт продажів: ' + (e as Error).message })
+  // Власник додає / прибирає звіт: { "add_report_url": "https://sale.karabas.com/Link.aspx?view=…" }
+  const add = body?.add_report_url, remove = body?.remove_report_url
+  if (typeof add === 'string' || typeof remove === 'string') {
+    if (me.role !== 'owner') return json({ error: 'Змінювати список звітів може лише власник' }, 403)
+    if (typeof add === 'string') {
+      let u: URL
+      try { u = new URL(add) } catch { return json({ error: 'Некоректне посилання' }, 400) }
+      if (u.protocol !== 'https:' || u.hostname !== 'sale.karabas.com') return json({ error: 'Потрібне посилання на звіт sale.karabas.com' }, 400)
+      if (!urls.includes(u.toString())) urls.push(u.toString())
+    }
+    if (typeof remove === 'string') urls = urls.filter(u => u !== remove)
+    const { error } = await admin.from('app_settings').upsert({ key: 'sales_report_urls', value: JSON.stringify(urls), updated_at: new Date().toISOString() })
+    if (error) return json({ error: error.message }, 500)
+    if (legacy) await admin.from('app_settings').delete().eq('key', 'sales_report_url')
   }
-  const { rows, meta } = parseReport(html)
-  if (!rows.length) return json({ ok: false, error: 'У звіті продажів не знайдено таблиці з подіями (можливо, посилання застаріло)' })
+  if (!urls.length) return json({ error: 'Не налаштовано жодного звіту продажів sale.karabas.com' }, 500)
+
+  const reports = await Promise.all(urls.map(async (url, i) => {
+    try {
+      const res = await fetch(url, { signal: AbortSignal.timeout(90_000), headers: { 'User-Agent': 'Mozilla/5.0 (karabas-launches)' } })
+      if (!res.ok) return { n: i + 1, error: `HTTP ${res.status}`, rows: [], listed: [], meta: {} as Record<string, string> }
+      const p = parseReport(await res.text())
+      return { n: i + 1, error: p.rows.length || p.listed.length ? null : 'таблицю з подіями не знайдено (можливо, посилання застаріло)', ...p }
+    } catch (e) {
+      return { n: i + 1, error: (e as Error).message, rows: [], listed: [], meta: {} as Record<string, string> }
+    }
+  }))
+  const rows = mergeReports(reports)
+  const reportInfo = reports.map(r => ({
+    n: r.n, ok: !r.error, error: r.error, rows: r.rows.length, total: r.rows.reduce((s, x) => s + x.qty, 0),
+    sales_period: r.meta['Период продаж'] ?? null, events_period: r.meta['Период мероприятий'] ?? null,
+  }))
+  if (!rows.length) return json({ ok: false, error: 'Звіти продажів недоступні: ' + reportInfo.map(r => `№${r.n} — ${r.error}`).join('; '), reports: reportInfo })
 
   const dates = rows.map(r => r.date).sort()
   const from = new Date(Date.parse(dates[0]) - 150 * 86_400_000).toISOString().slice(0, 10)
@@ -236,8 +273,7 @@ Deno.serve(async req => {
     dry_run: dry,
     report_rows: rows.length,
     report_total: rows.reduce((s, r) => s + r.qty, 0),
-    sales_period: meta['Период продаж'] ?? null,
-    events_period: meta['Период мероприятий'] ?? null,
+    reports: reportInfo,
     linked_count: linked.length,
     changed_count: linked.filter(x => x.from !== x.qty).length,
     moved_count: linked.filter(x => x.by === 'moved').length,
