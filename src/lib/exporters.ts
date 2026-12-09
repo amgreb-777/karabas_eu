@@ -72,7 +72,7 @@ const XCOLS: XCol[] = [
   { h: 'Кінець показів', w: 11.5, kind: 'date', get: l => toDate(showEnd(l).date) },
   { h: 'Добовий бюджет', w: 12, kind: 'usd', get: l => l.daily_budget },
   { h: 'Загальний бюджет', w: 12, kind: 'usd', get: l => l.total_budget },
-  { h: 'Витрачено', w: 12, kind: 'usd', get: l => l.spent_usd },
+  { h: 'Витрати META', w: 14, kind: 'usd', get: l => l.spent_usd },
   { h: 'Продано квитків', w: 11, kind: 'int', get: l => l.tickets_sold },
   { h: 'Запуск', w: 8, kind: 'bool', get: l => l.is_launched },
   { h: 'Звіт', w: 7, kind: 'bool', get: l => l.is_reported },
@@ -128,7 +128,7 @@ export async function exportXlsx(rows: Launch[], meta: ExportMeta, file: string)
     ['Запусків', t.count, '#,##0'],
     ['У показі', t.active, '#,##0'],
     ['Бюджет', Math.round(t.budget), '"$"#,##0'],
-    ['Витрачено', Math.round(t.spent), '"$"#,##0'],
+    ['Витрати META', Math.round(t.spent), '"$"#,##0'],
     ['Використано бюджету', t.budget ? t.spent / t.budget : '—', '0%'],
     ['Продано квитків', t.tickets, '#,##0'],
   ]
@@ -204,7 +204,7 @@ export async function exportXlsx(rows: Launch[], meta: ExportMeta, file: string)
     return { formula: `SUBTOTAL(9,${col}${HEAD + 1}:${col}${HEAD + rows.length})`, result: Math.round(result * 100) / 100 }
   }
   tr.getCell(idx('Загальний бюджет')).value = sum('Загальний бюджет')
-  tr.getCell(idx('Витрачено')).value = sum('Витрачено')
+  tr.getCell(idx('Витрати META')).value = sum('Витрати META')
   tr.getCell(idx('Продано квитків')).value = sum('Продано квитків')
   for (let c = 1; c <= last; c++) {
     const cell = tr.getCell(c)
@@ -213,7 +213,7 @@ export async function exportXlsx(rows: Launch[], meta: ExportMeta, file: string)
     cell.alignment = { vertical: 'middle', horizontal: c >= idx('Добовий бюджет') && c <= idx('Продано квитків') ? 'right' : 'left' }
   }
   tr.getCell(idx('Загальний бюджет')).numFmt = '"$"#,##0.00'
-  tr.getCell(idx('Витрачено')).numFmt = '"$"#,##0.00'
+  tr.getCell(idx('Витрати META')).numFmt = '"$"#,##0.00'
   tr.getCell(idx('Продано квитків')).numFmt = '#,##0'
 
   ws.autoFilter = { from: { row: HEAD, column: 1 }, to: { row: HEAD + Math.max(rows.length, 1), column: last } }
@@ -238,7 +238,7 @@ export async function exportXlsx(rows: Launch[], meta: ExportMeta, file: string)
   cs.getCell(2, 1).value = 'Підсумки по містах · ' + (meta.filters.length ? meta.filters.join(' · ') : 'усі запуски')
   cs.getCell(2, 1).font = font({ size: 10, color: BRAND.muted })
   for (let c = 1; c <= 7; c++) cs.getCell(2, c).border = { bottom: { style: 'medium', color: { argb: ARGB(BRAND.accent) } } }
-  const ch = ['Місто', 'Запусків', 'У показі', 'Бюджет', 'Витрачено', 'Квитків', 'Реклама на квиток']
+  const ch = ['Місто', 'Запусків', 'У показі', 'Бюджет', 'Витрати META', 'Квитків', 'Реклама на квиток']
   ch.forEach((h, i) => {
     const cell = cs.getCell(4, i + 1)
     cell.value = h
@@ -293,7 +293,7 @@ export async function exportPdf(rows: Launch[], meta: ExportMeta, file: string) 
 
   const body: unknown[][] = [[
     th('№'), th('Подія'), th('Дата події'), th('Старт РК'), th('Тип РК'), th('Статус'),
-    th('Бюджет', 'right'), th('Витрачено', 'right'), th('Квитки', 'right'),
+    th('Бюджет', 'right'), th('Витрати META', 'right'), th('Квитки', 'right'),
   ]]
   for (const r of rows) {
     const past = !!r.event_date && r.event_date < today
@@ -393,7 +393,7 @@ export async function exportPdf(rows: Launch[], meta: ExportMeta, file: string) 
           body: [[
             kpi('Запусків', fmtNum(t.count)),
             kpi('У показі', fmtNum(t.active)),
-            kpi('Витрачено', fmtUsd(Math.round(t.spent)), usedPct != null ? `${usedPct}% з ${fmtUsd(Math.round(t.budget))} бюджету` : undefined),
+            kpi('Витрати META', fmtUsd(Math.round(t.spent)), usedPct != null ? `${usedPct}% з ${fmtUsd(Math.round(t.budget))} бюджету` : undefined),
             kpi('Продано квитків', fmtNum(t.tickets), t.ticketEvents ? `по ${fmtNum(t.ticketEvents)} подіях` : undefined),
             kpi('Реклама на квиток', t.tickets ? fmtUsd(Math.round((rows.reduce((s, r) => s + (r.tickets_sold ? r.spent_usd ?? 0 : 0), 0) / t.tickets) * 100) / 100) : '—', 'по подіях з продажами'),
           ]],
