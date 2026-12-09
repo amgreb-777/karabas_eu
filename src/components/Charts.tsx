@@ -51,7 +51,19 @@ function niceMax(v: number) {
   return step * 4
 }
 
-/** Вертикальна стовпчикова діаграма з підказкою при наведенні. */
+/** Друга серія під основними стовпчиками: власна шкала (інша одиниця виміру), спільна вісь днів. */
+export interface SecondarySeries {
+  label: string
+  /** Значення за індексом data; null — даних за цей день немає */
+  values: (number | null)[]
+  format: (n: number) => string
+  /** Пояснення до значення в підказці, напр. «за 2 дні» */
+  notes?: (string | null)[]
+  height?: number
+}
+
+/** Вертикальна стовпчикова діаграма з підказкою при наведенні.
+ *  secondary — окрема смуга під віссю з другою серією (наприклад, квитки за день під витратами). */
 export function ColumnChart({
   data,
   height = 240,
@@ -60,6 +72,7 @@ export function ColumnChart({
   onSelect,
   ariaLabel,
   emptyText = 'Немає даних за цей період',
+  secondary,
 }: {
   data: Datum[]
   height?: number
@@ -68,9 +81,14 @@ export function ColumnChart({
   onSelect?: (key: string) => void
   ariaLabel: string
   emptyText?: string
+  secondary?: SecondarySeries
 }) {
   const [ref, width] = useWidth<HTMLDivElement>()
   const [hover, setHover] = useState<number | null>(null)
+  const sec = secondary && secondary.values.some(v => v != null) ? secondary : null
+  const secH = sec ? sec.height ?? 92 : 0
+  const total = height + secH
+  const hasMain = data.some(d => d.value)
   const max0 = niceMax(Math.max(0, ...data.map(d => d.value)))
   const tickFmt = (v: number) => (max0 >= 10000 && v > 0 ? format(v / 1000) + 'k' : format(v))
   const longest = Math.max(...[0, 0.25, 0.5, 0.75, 1].map(t => tickFmt(t * max0).length))
@@ -84,11 +102,38 @@ export function ColumnChart({
   const y = (v: number) => pad.top + ih - (v / max) * ih
   const labelEvery = band < 40 ? Math.ceil(40 / band) : 1
   const peak = data.reduce((m, d, i) => (d.value > (data[m]?.value ?? -1) ? i : m), 0)
+  // друга смуга: від height+18 (підпис) до total-6 (вісь)
+  const sTop = height + 22
+  const sBase = total - 6
+  const sMax = sec ? niceMax(Math.max(0, ...sec.values.map(v => v ?? 0))) : 1
+  const sy = (v: number) => sBase - (Math.max(0, v) / sMax) * (sBase - sTop)
+  const sPeak = sec ? sec.values.reduce<number>((m, v, i) => ((v ?? -1) > (sec.values[m] ?? -1) ? i : m), 0) : -1
 
   return (
-    <div className="chart" ref={ref} style={{ height }}>
-      {width > 0 && data.every(d => !d.value) && <div className="chart-empty">{emptyText}</div>}
-      {width > 0 && data.some(d => d.value) && <svg width={width} height={height} role="group" aria-label={ariaLabel}>
+    <div className="chart" ref={ref} style={{ height: total }}>
+      {width > 0 && !hasMain && !sec && <div className="chart-empty">{emptyText}</div>}
+      {width > 0 && (hasMain || sec) && <svg width={width} height={total} role="group" aria-label={ariaLabel}>
+        {!hasMain && <text x={pad.left + iw / 2} y={pad.top + ih / 2} textAnchor="middle" className="tick">{emptyText}</text>}
+        {sec && (
+          <g className="sec">
+            <text x={pad.left} y={height + 12} className="sec-label">{sec.label}</text>
+            <line x1={pad.left} x2={width - pad.right} y1={sBase} y2={sBase} className="axis" />
+            {sec.values.map((v, i) => {
+              if (v == null) return <circle key={i} cx={pad.left + band * i + band / 2} cy={sBase} r={1.5} className="sec-none" />
+              const x = pad.left + band * i + (band - barW) / 2
+              const top = sy(v)
+              const h = Math.max(0, sBase - top)
+              const r = Math.min(4, h, barW / 2)
+              const path = h > 0 ? `M${x},${sBase} V${top + r} Q${x},${top} ${x + r},${top} H${x + barW - r} Q${x + barW},${top} ${x + barW},${top + r} V${sBase} Z` : ''
+              return (
+                <g key={i}>
+                  {path && <path d={path} className={'bar2' + (hover === i ? ' hover' : '')} />}
+                  {(i === sPeak || hover === i) && v > 0 && <text x={x + barW / 2} y={top - 4} textAnchor="middle" className="bar-label">{sec.format(v)}</text>}
+                </g>
+              )
+            })}
+          </g>
+        )}
         {ticks.map(t => (
           <g key={t}>
             <line x1={pad.left} x2={width - pad.right} y1={y(t)} y2={y(t)} className={t === 0 ? 'axis' : 'grid'} />
@@ -117,7 +162,7 @@ export function ColumnChart({
                 x={pad.left + band * i}
                 y={pad.top}
                 width={band}
-                height={ih}
+                height={sec ? total - pad.top : ih}
                 fill="transparent"
                 style={{ cursor: onSelect ? 'pointer' : 'default' }}
                 onMouseEnter={() => setHover(i)}
@@ -139,6 +184,12 @@ export function ColumnChart({
         >
           <div className="tt-title">{data[hover].hint ?? data[hover].label}</div>
           <div className="tt-value">{format(data[hover].value)}</div>
+          {sec && (
+            <div className="tt-sec">
+              {sec.label}: <b>{sec.values[hover] != null ? sec.format(sec.values[hover]!) : 'немає даних'}</b>
+              {sec.notes?.[hover] && <span> · {sec.notes[hover]}</span>}
+            </div>
+          )}
         </div>
       )}
     </div>

@@ -4,7 +4,10 @@
 // Звітів може бути кілька: посилання — у app_settings.sales_report_urls (JSON-масив). Однакові рядки з різних звітів
 // не дублюються. Викликати можуть власник і редактори.
 // Тіло: {} | { "dry_run": true } — лише показати зіставлення без запису
+//       | { "launch_id": 123 } — оновити лише одну подію (кнопка в картці події)
 //       | { "add_report_url": "…" } / { "remove_report_url": "…" } — власник змінює список звітів.
+// Щодня о 9:00 за Києвом функцію викликає pg_cron (заголовок x-cron-token = app_settings.cron_token, тіло { "cron": true }).
+// Кожне оновлення пише знімок у launch_ticket_snapshots (подія · день) для майбутніх подій — з них рахуються продажі по днях.
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts'
 import { createClient } from 'jsr:@supabase/supabase-js@2'
 
@@ -29,6 +32,8 @@ interface SaleRow {
   reserved_sum: number
   qty: number
   sum: number
+  /** № звіту в списку app_settings.sales_report_urls */
+  rep: number
 }
 interface LaunchLite { id: number; row_no: number; source: string; event_name: string | null; city: string | null; event_date: string | null; tickets_sold: number | null }
 
@@ -44,7 +49,7 @@ const SESSION = /\((\d\d)\.(\d\d)\.(\d{4})(?: (\d\d:\d\d))?\),\s*(.+)$/
 const amount = (s: string) => Number(s.replace(/[\s\u00a0]/g, '').replace(',', '.')) || 0
 
 /** Таблиця звіту: Подія | Захід | Валюта | Організатор | Продано, шт | Сума | У реалізації, шт | Сума | Знижка бонуси | Знижка промокод | Разом, шт | Разом */
-function parseReport(html: string): { rows: SaleRow[]; meta: Record<string, string>; listed: string[] } {
+function parseReport(html: string, rep: number): { rows: SaleRow[]; meta: Record<string, string>; listed: string[] } {
   const tables = html.match(/<table[\s\S]*?<\/table>/gi) ?? []
   const meta: Record<string, string> = {}
   let rows: SaleRow[] = []
@@ -66,7 +71,7 @@ function parseReport(html: string): { rows: SaleRow[]; meta: Record<string, stri
       return [{
         title: c[0], session: c[1], date: `${m[3]}-${m[2]}-${m[1]}`, time: m[4] ?? null, city: m[5], organizer: c[3] ?? '',
         sold: int(c[iSold] ?? ''), sold_sum: amount(c[iSold + 1] ?? ''), reserved: int(c[iRes] ?? ''), reserved_sum: amount(c[iRes + 1] ?? ''),
-        qty: int(c[iQty]), sum: amount(c[iQty + 1] ?? ''),
+        qty: int(c[iQty]), sum: amount(c[iQty + 1] ?? ''), rep,
       }]
     })
   }
@@ -77,7 +82,7 @@ function parseReport(html: string): { rows: SaleRow[]; meta: Record<string, stri
 
 /** Об’єднання кількох звітів: однаковий рядок (той самий сеанс, організатор і цифри) з різних звітів береться один раз;
  *  події з фільтрів звітів, яких немає в жодній таблиці, — продажів ще не було (0 шт). */
-function mergeReports(parts: { rows: SaleRow[]; listed: string[] }[]): SaleRow[] {
+function mergeReports(parts: { n: number; rows: SaleRow[]; listed: string[] }[]): SaleRow[] {
   const key = (r: SaleRow) => [r.session, r.organizer, r.sold, r.reserved, r.qty, r.sum].join('|')
   const out: SaleRow[] = []
   const have = new Map<string, number>()
@@ -91,13 +96,13 @@ function mergeReports(parts: { rows: SaleRow[]; listed: string[] }[]): SaleRow[]
     }
   }
   const seen = new Set(out.map(r => r.session))
-  for (const ses of parts.flatMap(p => p.listed)) {
+  for (const [ses, rep] of parts.flatMap(p => p.listed.map(x => [x, p.n] as const))) {
     const m = SESSION.exec(ses)
     if (!m || seen.has(ses)) continue
     seen.add(ses)
     out.push({
       title: ses.split(' (')[0].split(', ')[0], session: ses, date: `${m[3]}-${m[2]}-${m[1]}`, time: m[4] ?? null, city: m[5], organizer: '',
-      sold: 0, sold_sum: 0, reserved: 0, reserved_sum: 0, qty: 0, sum: 0,
+      sold: 0, sold_sum: 0, reserved: 0, reserved_sum: 0, qty: 0, sum: 0, rep,
     })
   }
   return out
@@ -118,6 +123,12 @@ function score(name: string, r: SaleRow): { s: number; own: number } {
   let hit = 0
   for (const t of a) if (b.has(t)) hit++
   return { s: hit / Math.min(a.size, tokens(r.title).size || b.size), own: hit / a.size }
+}
+/** Сьогодні й поточна година в Києві. */
+const KYIV = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Kyiv', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', hourCycle: 'h23' })
+function kyivNow() {
+  const p = Object.fromEntries(KYIV.formatToParts(new Date()).map(x => [x.type, x.value]))
+  return { day: `${p.year}-${p.month}-${p.day}`, hour: Number(p.hour) }
 }
 const days = (a: string, b: string) => Math.abs(Date.parse(a) - Date.parse(b)) / 86_400_000
 
@@ -161,14 +172,27 @@ Deno.serve(async req => {
   const admin = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, {
     auth: { persistSession: false, autoRefreshToken: false },
   })
-  const jwt = (req.headers.get('Authorization') ?? '').replace(/^Bearer\s+/i, '')
-  const { data: authData } = await admin.auth.getUser(jwt)
-  const caller = authData?.user
-  if (!caller) return json({ error: 'Потрібно увійти' }, 401)
-  const { data: me } = await admin.from('workspace_members').select('role, email').eq('user_id', caller.id).maybeSingle()
-  if (me?.role !== 'owner' && me?.role !== 'editor') return json({ error: 'Оновлювати продажі можуть власник і редактори' }, 403)
-
   const body = await req.json().catch(() => ({}))
+  const kyiv = kyivNow()
+  // Щоденний запуск з pg_cron: перевіряємо токен і годину (cron стартує о 06:00 і 07:00 UTC — одна з них 9:00 у Києві)
+  const cronToken = req.headers.get('x-cron-token')
+  let caller: { id: string; email?: string } | null = null
+  let me: { role: string; email: string | null } | null = null
+  if (cronToken) {
+    const { data: t } = await admin.from('app_settings').select('value').eq('key', 'cron_token').maybeSingle()
+    if (!t?.value || t.value !== cronToken) return json({ error: 'Невірний токен' }, 401)
+    if (body?.force !== true && kyiv.hour !== 9) return json({ ok: true, skipped: true, reason: `у Києві ${kyiv.hour}:00, оновлення о 9:00` })
+  } else {
+    const jwt = (req.headers.get('Authorization') ?? '').replace(/^Bearer\s+/i, '')
+    const { data: authData } = await admin.auth.getUser(jwt)
+    caller = authData?.user ?? null
+    if (!caller) return json({ error: 'Потрібно увійти' }, 401)
+    const { data: m } = await admin.from('workspace_members').select('role, email').eq('user_id', caller.id).maybeSingle()
+    me = m
+    if (me?.role !== 'owner' && me?.role !== 'editor') return json({ error: 'Оновлювати продажі можуть власник і редактори' }, 403)
+  }
+  const onlyId = Number.isInteger(body?.launch_id) ? Number(body.launch_id) : null
+  const mode: 'cron' | 'manual' | 'launch' = cronToken ? 'cron' : onlyId ? 'launch' : 'manual'
   const dry = body?.dry_run === true
   // Список звітів (раніше — одне посилання sales_report_url)
   const { data: settings } = await admin.from('app_settings').select('key, value').in('key', ['sales_report_urls', 'sales_report_url'])
@@ -180,7 +204,7 @@ Deno.serve(async req => {
   // Власник додає / прибирає звіт: { "add_report_url": "https://sale.karabas.com/Link.aspx?view=…" }
   const add = body?.add_report_url, remove = body?.remove_report_url
   if (typeof add === 'string' || typeof remove === 'string') {
-    if (me.role !== 'owner') return json({ error: 'Змінювати список звітів може лише власник' }, 403)
+    if (me?.role !== 'owner') return json({ error: 'Змінювати список звітів може лише власник' }, 403)
     if (typeof add === 'string') {
       let u: URL
       try { u = new URL(add) } catch { return json({ error: 'Некоректне посилання' }, 400) }
@@ -198,7 +222,7 @@ Deno.serve(async req => {
     try {
       const res = await fetch(url, { signal: AbortSignal.timeout(90_000), headers: { 'User-Agent': 'Mozilla/5.0 (karabas-launches)' } })
       if (!res.ok) return { n: i + 1, error: `HTTP ${res.status}`, rows: [], listed: [], meta: {} as Record<string, string> }
-      const p = parseReport(await res.text())
+      const p = parseReport(await res.text(), i + 1)
       return { n: i + 1, error: p.rows.length || p.listed.length ? null : 'таблицю з подіями не знайдено (можливо, посилання застаріло)', ...p }
     } catch (e) {
       return { n: i + 1, error: (e as Error).message, rows: [], listed: [], meta: {} as Record<string, string> }
@@ -233,7 +257,7 @@ Deno.serve(async req => {
   const now = new Date().toISOString()
   const used = new Set<SaleRow>()
   const linked: { id: number; row_no: number; source: string; event_name: string | null; city: string | null; event_date: string | null; qty: number; from: number | null; by: Match['by']; report_date: string }[] = []
-  const updates: { id: number; tickets_sold: number; tickets_detail: unknown; tickets_synced_at: string }[] = []
+  const updates: { id: number; event_date: string | null; tickets_sold: number; tickets_detail: { sold: number; reserved: number; sum: number }; tickets_synced_at: string }[] = []
   const dayMatch = new Map<number, Match>()
   for (const l of launches) {
     const m = matchDay(l, byCity)
@@ -243,6 +267,7 @@ Deno.serve(async req => {
   for (const l of launches) {
     const m = dayMatch.get(l.id) ?? movedMatch.get(l.id)
     if (!m) continue
+    if (onlyId && l.id !== onlyId) { m.rows.forEach(r => used.add(r)); continue }
     m.rows.forEach(r => used.add(r))
     const qty = m.rows.reduce((s, r) => s + r.qty, 0)
     const detail = {
@@ -252,9 +277,9 @@ Deno.serve(async req => {
       reserved: m.rows.reduce((s, r) => s + r.reserved, 0),
       sum: Math.round(m.rows.reduce((s, r) => s + r.sum, 0) * 100) / 100,
       currency: 'UAH',
-      sessions: m.rows.map(r => ({ title: r.title, session: r.session, date: r.date, time: r.time, city: r.city, organizer: r.organizer, sold: r.sold, reserved: r.reserved, qty: r.qty, sum: r.sum })),
+      sessions: m.rows.map(r => ({ title: r.title, session: r.session, date: r.date, time: r.time, city: r.city, organizer: r.organizer, sold: r.sold, reserved: r.reserved, qty: r.qty, sum: r.sum, report: r.rep })),
     }
-    updates.push({ id: l.id, tickets_sold: qty, tickets_detail: detail, tickets_synced_at: now })
+    updates.push({ id: l.id, event_date: l.event_date, tickets_sold: qty, tickets_detail: detail, tickets_synced_at: now })
     linked.push({ id: l.id, row_no: l.row_no, source: l.source, event_name: l.event_name, city: l.city, event_date: l.event_date, qty, from: l.tickets_sold, by: m.by, report_date: m.rows[0].date })
   }
   const unmatched = rows.filter(r => !used.has(r)).map(r => ({ title: r.title, date: r.date, time: r.time, city: r.city, qty: r.qty }))
@@ -268,9 +293,26 @@ Deno.serve(async req => {
     }
   }
 
+  // Знімок на сьогодні (київська дата) — для майбутніх подій; кнопка в картці пише знімок завжди
+  const snaps = updates
+    .filter(u => onlyId ? u.id === onlyId : !!u.event_date && u.event_date >= kyiv.day)
+    .map(u => ({ launch_id: u.id, day: kyiv.day, tickets_sold: u.tickets_sold, sold: u.tickets_detail.sold, reserved: u.tickets_detail.reserved, sum: u.tickets_detail.sum, source: mode, taken_at: now }))
+  let snapFailed = 0
+  if (!dry) {
+    for (let i = 0; i < snaps.length; i += 200) {
+      const { error } = await admin.from('launch_ticket_snapshots').upsert(snaps.slice(i, i + 200), { onConflict: 'launch_id,day' })
+      if (error) { snapFailed += Math.min(200, snaps.length - i); console.error('snapshots', error.message) }
+    }
+  }
+
   const report = {
     ok: true,
     dry_run: dry,
+    mode,
+    launch_id: onlyId,
+    launch: onlyId ? linked.find(x => x.id === onlyId) ?? null : undefined,
+    snapshots: snaps.length - snapFailed,
+    snapshot_day: kyiv.day,
     report_rows: rows.length,
     report_total: rows.reduce((s, r) => s + r.qty, 0),
     reports: reportInfo,
@@ -285,10 +327,11 @@ Deno.serve(async req => {
   }
   if (!dry) {
     const { error: logErr } = await admin.from('activity_log').insert({
-      user_id: caller.id,
-      actor_email: me?.email ?? caller.email,
+      user_id: caller?.id ?? null,
+      actor_email: caller ? me?.email ?? caller.email : 'Автоматично · щодня о 9:00',
       action: 'sales.sync',
-      details: { ...report, linked: linked.filter(x => x.from !== x.qty).slice(0, 200) },
+      launch_id: onlyId,
+      details: { ...report, linked: linked.filter(x => x.from !== x.qty).slice(0, 200), unmatched: mode === 'launch' ? [] : unmatched },
     })
     if (logErr) console.error('activity_log', logErr.message)
   }
