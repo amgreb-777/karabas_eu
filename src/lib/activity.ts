@@ -2,7 +2,7 @@ import { supabase } from '../supabase'
 import { fmtDate, fmtUsd, launchNo } from './format'
 
 /** Дії, які фіксує клієнт (решту пишуть тригери бази та edge-функції). */
-export type ClientAction = 'auth.login' | 'app.open' | 'password.change' | 'report.download' | 'report.view' | 'export.csv'
+export type ClientAction = 'auth.login' | 'app.open' | 'password.change' | 'report.download' | 'report.view' | 'export.csv' | 'export.xlsx' | 'export.pdf'
 
 /** Запис у журнал дій. Не блокує інтерфейс і не показує помилок — журнал не повинен заважати роботі. */
 export function logActivity(action: ClientAction, launchId: number | null = null, details: Record<string, unknown> = {}) {
@@ -149,6 +149,8 @@ export const ACTIONS: Record<string, { label: string; group: ActionGroup; icon: 
   'report.download': { label: 'Скачування звіту', group: 'reports', icon: 'download' },
   'report.view': { label: 'Перегляд звіту', group: 'reports', icon: 'eye' },
   'export.csv': { label: 'Експорт у CSV', group: 'export', icon: 'download' },
+  'export.xlsx': { label: 'Експорт у Excel', group: 'export', icon: 'download' },
+  'export.pdf': { label: 'Експорт у PDF', group: 'export', icon: 'download' },
   'member.create': { label: 'Додавання учасника', group: 'team', icon: 'users' },
   'member.role': { label: 'Зміна ролі учасника', group: 'team', icon: 'users' },
   'member.reset_password': { label: 'Новий тимчасовий пароль', group: 'team', icon: 'key' },
@@ -232,6 +234,8 @@ export function describe(r: ActivityRow): string | null {
     case 'report.view':
       return d.file_name ?? null
     case 'export.csv':
+    case 'export.xlsx':
+    case 'export.pdf':
       return [d.rows !== undefined ? `${d.rows} рядк.` : null, d.file].filter(Boolean).join(' · ') || null
     case 'spend.refresh':
       if (d.checked === undefined) return null
