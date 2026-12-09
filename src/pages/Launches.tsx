@@ -15,7 +15,7 @@ import { budgetOf, flight, InfoBar } from '../components/InfoBar'
 import ExportMenu, { type ExportFormat } from '../components/ExportMenu'
 
 type SortKey = 'row_no' | 'event_date' | 'start_date' | 'city' | 'event_name' | 'campaign_type' | 'daily_budget' | 'total_budget' | 'spent_usd' | 'tickets_sold' | 'status'
-  | 'meta_status' | 'first_impression_date' | 'show_end'
+  | 'meta_status' | 'first_impression_date' | 'show_end' | 'event_time'
 type Period = 'all' | 'upcoming' | 'past'
 
 /** Розділ «Запуски» показує лише таблицю цього року (попередні роки — на дашборді). */
@@ -53,6 +53,16 @@ function loadPrefs() {
 
 /** Сеанси події: «12:00, 15:00» → ['12:00', '15:00']. */
 const sessionTimes = (r: Launch) => (r.event_time ?? '').split(',').map(t => t.trim()).filter(t => /^\d{2}:\d{2}$/.test(t))
+/** Сортування на телефоні (там немає заголовків таблиці). */
+const SORT_SM: [string, string][] = [
+  ['row_no:-1', 'Спершу нові запуски'],
+  ['event_date:1', 'Дата й час події: найближчі'],
+  ['event_date:-1', 'Дата й час події: найпізніші'],
+  ['event_time:1', 'Час події: ранні спершу'],
+  ['event_time:-1', 'Час події: пізні спершу'],
+  ['spent_usd:-1', 'Найбільші витрати'],
+  ['tickets_sold:-1', 'Найбільше продано квитків'],
+]
 const TIME_PERIODS: Record<string, string> = { day: 'денні (до 17:00)', evening: 'вечірні (від 17:00)', none: 'без часу' }
 function matchTime(r: Launch, f: string) {
   const ts = sessionTimes(r)
@@ -175,11 +185,21 @@ export default function Launches({ rows: allRows, loading, canEdit, update, crea
     })
     const { key, dir } = sort
     // Похідні значення для сортування: коротка мітка Meta і дата кінця показів (план або факт)
+    // Дата події сортується разом із часом першого сеансу; час — лише за годиною, а однакові — за датою
     const val = (r: Launch): string | number | null =>
-      key === 'show_end' ? showEnd(r).date : key === 'meta_status' ? metaShort(r.meta_status)?.label ?? null : (r[key] as string | number | null)
+      key === 'show_end' ? showEnd(r).date
+        : key === 'meta_status' ? metaShort(r.meta_status)?.label ?? null
+        : key === 'event_time' ? sessionTimes(r)[0] ?? null
+        : key === 'event_date' ? (r.event_date ? `${r.event_date} ${sessionTimes(r)[0] ?? '99:99'}` : null)
+        : (r[key] as string | number | null)
     out.sort((a, b) => {
       const av = val(a)
       const bv = val(b)
+      if (av === bv && key === 'event_time' && a.event_date !== b.event_date) {
+        if (!a.event_date) return 1
+        if (!b.event_date) return -1
+        return a.event_date < b.event_date ? -1 : 1
+      }
       if (av === bv) return (a.row_no - b.row_no) * dir
       if (av === null || av === undefined || av === '') return 1
       if (bv === null || bv === undefined || bv === '') return -1
@@ -540,12 +560,16 @@ export default function Launches({ rows: allRows, loading, canEdit, update, crea
           <option value="">Усі місяці події</option>
           {months.map(m => <option key={m} value={m}>Подія: {monthLabel(m, true).toLowerCase()}</option>)}
         </select>
+        <select className="sort-sm" value={`${sort.key}:${sort.dir}`} onChange={e => { const [k, d] = e.target.value.split(':'); setSort({ key: k as SortKey, dir: Number(d) as 1 | -1 }) }} aria-label="Сортування">
+          {!SORT_SM.some(o => o[0] === `${sort.key}:${sort.dir}`) && <option value={`${sort.key}:${sort.dir}`}>Сортування: з таблиці</option>}
+          {SORT_SM.map(([v, t]) => <option key={v} value={v}>{t}</option>)}
+        </select>
         <select value={startMonth} onChange={e => setStartMonth(e.target.value)} aria-label="Місяць запуску">
           <option value="">Усі місяці запуску</option>
           {startMonths.map(m => <option key={m} value={m}>Запуск: {monthLabel(m, true).toLowerCase()}</option>)}
         </select>
         <select value={etime} onChange={e => setEtime(e.target.value)} aria-label="Час події" title="Час початку події; для кількох сеансів у день достатньо збігу одного">
-          <option value="">Будь-який час події</option>
+          <option value="">Будь-який час</option>
           <optgroup label="Період">
             {Object.entries(TIME_PERIODS).map(([k, v]) => <option key={k} value={k}>{v[0].toUpperCase() + v.slice(1)}</option>)}
           </optgroup>
@@ -604,7 +628,14 @@ export default function Launches({ rows: allRows, loading, canEdit, update, crea
               <Th k="row_no" className="c-no" tip="Номер запуску в робочій таблиці. Підкреслений — відкриває картку події">№</Th>
               <Th k="campaign_type" tip="Тип рекламної кампанії: чий бюджет і формат">Тип РК</Th>
               <Th k="start_date" tip="Дата старту рекламної кампанії за планом">Старт</Th>
-              <Th k="event_date" tip="Дата події; позначка — скільки днів лишилось">Подія</Th>
+              <th className="th-pair" aria-sort={sort.key === 'event_date' || sort.key === 'event_time' ? (sort.dir === 1 ? 'ascending' : 'descending') : 'none'}>
+                <button className="th-btn" onClick={() => toggleSort('event_date')} title={'Дата події; позначка — скільки днів лишилось\nНатисніть, щоб відсортувати за датою й часом'}>
+                  Подія<span className="sort-ind">{sort.key === 'event_date' ? (sort.dir === 1 ? '▲' : '▼') : ''}</span>
+                </button>
+                <button className="th-btn th-sub" onClick={() => toggleSort('event_time')} title={'Сортувати лише за часом початку (ранні → пізні); однаковий час — за датою'}>
+                  час<span className="sort-ind">{sort.key === 'event_time' ? (sort.dir === 1 ? '▲' : '▼') : ''}</span>
+                </button>
+              </th>
               <Th k="event_name">Назва події</Th>
               <Th k="city">Місто</Th>
               <Th k="status" tip="Робочий статус запуску в таблиці: в показі чи стоп">Статус</Th>

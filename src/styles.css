@@ -437,6 +437,11 @@ input[type='checkbox'] { width: 18px; height: 18px; accent-color: var(--accent);
 .th-btn { border: 0; background: transparent; padding: 10px 8px; font-weight: 600; color: inherit; cursor: pointer; display: inline-flex; gap: 4px; align-items: center; width: 100%; font-size: 12.5px; }
 th.num .th-btn { justify-content: flex-end; }
 .grid-table th.c-check { padding: 10px 6px; text-align: center; font-size: 12.5px; }
+.th-pair { white-space: nowrap; }
+.th-pair .th-btn { width: auto; padding-right: 2px; }
+.th-pair .th-sub { font-weight: 500; color: var(--text-2); padding-left: 4px; }
+.sort-sm { display: none; }
+@media (max-width: 760px) { .filters select.sort-sm { display: block; grid-column: 1 / -1; order: -1; } }
 .sort-ind { font-size: 9px; color: var(--series-1); min-width: 8px; }
 .grid-table td { padding: 8px 8px; border-bottom: 1px solid var(--border); vertical-align: middle; }
 .grid-table tbody tr { cursor: pointer; }
