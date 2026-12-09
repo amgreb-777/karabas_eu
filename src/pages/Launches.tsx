@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { supabase } from '../supabase'
 import type { Launch, LaunchDraft } from '../types'
 import { metaShort, showEnd } from '../lib/metaStatus'
-import { adsManagerUrl, daysUntil, download, fmtDate, fmtDateTime, fmtNum, fmtUsd, fmtUsdCents, launchNo, monthKey, monthLabel, needsReport, TEATR_SOURCE, toCsv, todayISO } from '../lib/format'
+import { adsManagerUrl, daysUntil, download, eventTimeSource, fmtDate, fmtDateTime, fmtNum, fmtUsd, fmtUsdCents, launchNo, monthKey, monthLabel, needsReport, TEATR_SOURCE, toCsv, todayISO } from '../lib/format'
 import { Icon } from '../components/Icon'
 import LaunchEditor from '../components/LaunchEditor'
 import ReportButton from '../components/ReportButton'
@@ -242,6 +242,8 @@ export default function Launches({ rows: allRows, loading, canEdit, update, crea
         } catch { /* тіло без JSON */ }
         throw new Error(msg)
       }
+      // нові рядки одразу отримують час події (таблиця teatr.org / сторінка karabas.com)
+      await supabase.functions.invoke('event-times', { body: {} }).catch(() => null)
       await reload?.()
       setSyncReport(data as SyncReport)
     } catch (e) {
@@ -443,7 +445,7 @@ export default function Launches({ rows: allRows, loading, canEdit, update, crea
               aria-label="Синхронізувати з робочими таблицями"
               title={'Підтягнути нові рядки з робочих Google-таблиць «Карабас target UKR» і «запуски teatr.org» та доповнити порожні поля наявних запусків.\nПравки, зроблені в застосунку, не перезаписуються.'}
             >
-              <Icon name="table" className={sheetSync ? 'pulse' : undefined} /><span className="hide-sm">{sheetSync ? 'Синхронізую…' : 'Синхронізувати з таблицями'}</span>
+              <Icon name="table" className={sheetSync ? 'pulse' : undefined} /><span className="hide-sm">{sheetSync ? 'Синхронізую…' : 'Синхронізувати з таблицями'}</span><span className="show-sm">Таблиці</span>
             </button>
           )}
           {canEdit && (
@@ -454,7 +456,7 @@ export default function Launches({ rows: allRows, loading, canEdit, update, crea
               aria-label="Оновити продажі квитків"
               title={'Підтягнути фактичний продаж квитків (стовпчик «Разом, шт») з усіх підключених звітів продажів Karabas і прив’язати до запусків за подією, датою й містом' + (lastSales ? `\nОстаннє оновлення: ${fmtDateTime(lastSales)}` : '')}
             >
-              <Icon name="ticket" className={salesSync ? 'pulse' : undefined} /><span className="hide-sm">{salesSync ? 'Оновлюю продажі…' : 'Оновити продажі'}</span>
+              <Icon name="ticket" className={salesSync ? 'pulse' : undefined} /><span className="hide-sm">{salesSync ? 'Оновлюю продажі…' : 'Оновити продажі'}</span><span className="show-sm">Продажі</span>
             </button>
           )}
           {canEdit && (
@@ -465,7 +467,7 @@ export default function Launches({ rows: allRows, loading, canEdit, update, crea
               aria-label="Оновити витрати з Meta Ads"
               title={'Підтягнути з Meta Ads фактичні витрати, статус групи оголошень і дати першого/останнього показу — для майбутніх подій і тих, що минули за останні 14 днів' + (lastSync ? `\nОстаннє оновлення: ${fmtDateTime(lastSync)}` : '')}
             >
-              <Icon name="refresh" className={syncing ? 'spin' : undefined} /><span className="hide-sm">{syncing ? 'Оновлюю…' : 'Оновити витрати'}</span>
+              <Icon name="refresh" className={syncing ? 'spin' : undefined} /><span className="hide-sm">{syncing ? 'Оновлюю…' : 'Оновити витрати'}</span><span className="show-sm">Витрати</span>
             </button>
           )}
           {canEdit && (
@@ -600,6 +602,7 @@ export default function Launches({ rows: allRows, loading, canEdit, update, crea
                   <td className="nowrap">{fmtDate(r.start_date, true)}</td>
                   <td className="nowrap">
                     {fmtDate(r.event_date)}
+                    {r.event_time && <span className="etime" title={`Час події ${eventTimeSource(r.event_time_source)}`}>{r.event_time}</span>}
                     {d !== null && d >= 0 && d <= 30 && <span className={'dleft' + (d <= 3 ? ' soon' : '')}>{d === 0 ? 'сьогодні' : `${d} дн`}</span>}
                   </td>
                   <td className="c-event">
@@ -658,7 +661,7 @@ export default function Launches({ rows: allRows, loading, canEdit, update, crea
               <b className="lcard-title">{r.event_name}</b>
               <div className="lcard-meta">
                 <span>{r.city}</span>
-                <span>{fmtDate(r.event_date)}{d !== null && d >= 0 && d <= 30 ? ` · ${d === 0 ? 'сьогодні' : d + ' дн'}` : ''}</span>
+                <span>{fmtDate(r.event_date)}{r.event_time ? `, ${r.event_time}` : ''}{d !== null && d >= 0 && d <= 30 ? ` · ${d === 0 ? 'сьогодні' : d + ' дн'}` : ''}</span>
               </div>
               {(r.meta_status || r.first_impression_date) && (
                 <div className="lcard-meta lcard-shows">
@@ -730,7 +733,7 @@ export default function Launches({ rows: allRows, loading, canEdit, update, crea
             setEditing(null)
           }}
           onDuplicate={editing === 'new' ? undefined : () => {
-            const { id: _i, row_no: _r, year: _y, created_at: _c, updated_at: _u, adset_id: _a, ads_manager_url: _am, spent_usd: _s, spent_synced_at: _ss, first_impression_date: _f, last_impression_date: _l, adset_end: _ae, tickets_sold: _ts, tickets_detail: _td, tickets_synced_at: _tsa, meta_status: _m, meta_comment: _mc, meta_ad_link: _ml, ...rest } = editing
+            const { id: _i, row_no: _r, year: _y, created_at: _c, updated_at: _u, adset_id: _a, ads_manager_url: _am, spent_usd: _s, spent_synced_at: _ss, first_impression_date: _f, last_impression_date: _l, adset_end: _ae, tickets_sold: _ts, tickets_detail: _td, tickets_synced_at: _tsa, event_time: _et, event_time_source: _ets, meta_status: _m, meta_comment: _mc, meta_ad_link: _ml, ...rest } = editing
             setNewSeed({ ...rest, is_launched: false, is_reported: false, status: 'в показе', task_date: todayISO(), source: 'app' })
             setEditing('new')
           }}

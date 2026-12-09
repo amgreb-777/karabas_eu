@@ -173,6 +173,7 @@ h3 { font-size: 15px; font-weight: 600; display: flex; align-items: center; gap:
 .page-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
 .page-head p { margin: 4px 0 0; }
 .head-actions { display: flex; gap: 8px; }
+.show-sm { display: none; }
 .bottom-nav { display: none; }
 
 .card {
@@ -461,6 +462,8 @@ th.num .th-btn { justify-content: flex-end; }
   padding: 2px 8px; border-radius: 6px; background: var(--surface-2); color: var(--text-2); vertical-align: middle; }
 .dleft { display: inline-block; margin-left: 6px; font-size: 11px; font-weight: 600; font-style: normal; padding: 1px 6px; border-radius: 6px; background: var(--series-1-soft); color: var(--text); }
 .dleft.soon { background: var(--accent-soft); color: var(--accent-text); }
+.etime { margin-left: 6px; font-size: 12px; color: var(--text-2); font-variant-numeric: tabular-nums; cursor: help; }
+.etime-strong { margin-left: 6px; font-weight: 600; font-variant-numeric: tabular-nums; }
 /* Статус групи в Meta і кінець показів у таблиці запусків */
 .meta-st { display: inline-flex; align-items: center; gap: 5px; font-size: 12.5px; font-weight: 550; white-space: nowrap; color: var(--text-2); }
 .meta-st::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--text-3); flex: none; }
@@ -563,6 +566,11 @@ legend { font-weight: 650; font-size: 13px; text-transform: uppercase; letter-sp
   .bottom-nav button.active { color: var(--accent); }
   .head-actions .btn.primary { display: none; }
   .hide-sm { display: none; }
+  .show-sm { display: inline; }
+  /* кнопки-іконки над списком: іконка + короткий підпис, рівною сіткою */
+  .head-actions { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; width: 100%; gap: 8px; }
+  .head-actions > .btn:not(.primary), .head-actions .export-menu > .btn { width: 100%; height: auto; min-height: 56px; flex-direction: column; gap: 3px; padding: 8px 4px; font-size: 12px; font-weight: 600; }
+  .head-actions .export-menu .caret { display: none; }
   .toolbar .search { flex-basis: 100%; }
   .seg { flex: 1; }
   .seg button { flex: 1; }
@@ -1049,4 +1057,19 @@ a.no-link:hover { border-bottom-style: solid; }
 .export-badge.xlsx { background: color-mix(in srgb, var(--good) 14%, transparent); color: var(--good); }
 .export-badge.pdf { background: var(--accent-soft); color: var(--accent-text); }
 .export-badge.csv { background: var(--surface-2); color: var(--text-2); border: 1px solid var(--border); }
+.export-pop.left { right: auto; left: 0; }
+.export-pop-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.export-close { display: none; }
+.export-scrim { display: none; }
 @media (max-width: 900px) { .export-pop { width: min(320px, calc(100vw - 32px)); } }
+/* Телефон: меню експорту — нижня панель на всю ширину над навігацією */
+@media (max-width: 760px) {
+  .export-scrim { display: block; position: fixed; inset: 0; z-index: 40; background: rgba(0, 0, 0, .32); }
+  .export-pop, .export-pop.left { position: fixed; left: 12px; right: 12px; top: auto; bottom: calc(12px + env(safe-area-inset-bottom)); width: auto; z-index: 41;
+    padding: 8px 8px 10px; border-radius: 16px; box-shadow: 0 -8px 32px rgba(0, 0, 0, .2); }
+  .export-pop-head { font-size: 13px; padding: 6px 4px 10px 8px; }
+  .export-close { display: grid; place-items: center; width: 36px; height: 36px; flex: 0 0 auto; border: 0; border-radius: 50%; background: var(--surface-2); color: var(--text-2); font-size: 22px; line-height: 1; cursor: pointer; }
+  .export-opt { padding: 12px 8px; }
+  .export-txt b { font-size: 15px; }
+  .export-txt small { font-size: 13px; }
+}

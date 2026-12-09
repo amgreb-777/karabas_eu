@@ -104,6 +104,7 @@ export function toCsv(rows: Launch[]): string {
     ['Задача на запуск', l => fmtDate(l.task_date)],
     ['Старт РК', l => fmtDate(l.start_date)],
     ['Дата події', l => fmtDate(l.event_date)],
+    ['Час події', l => l.event_time ?? ''],
     ['Назва події', l => l.event_name],
     ['Місто', l => l.city],
     ['URL', l => l.event_url],
@@ -148,3 +149,12 @@ export function download(name: string, text: string, type = 'text/csv;charset=ut
   a.click()
   setTimeout(() => URL.revokeObjectURL(a.href), 1000)
 }
+
+const EVENT_TIME_SRC: Record<string, string> = {
+  sheet: 'з таблиці teatr.org',
+  site: 'зі сторінки події на karabas.com',
+  sales: 'зі звіту продажів',
+  manual: 'внесено вручну',
+}
+/** Підказка, звідки взято час події. */
+export const eventTimeSource = (src: string | null | undefined) => (src ? EVENT_TIME_SRC[src] ?? src : '')
