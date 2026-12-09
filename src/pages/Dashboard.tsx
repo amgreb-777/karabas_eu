@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import type { Launch } from '../types'
 import { BarList, StackedColumnChart, type Datum, type StackDatum } from '../components/Charts'
-import { daysUntil, fmtDate, fmtDateTime, fmtNum, fmtUsd, launchNo, monthKey, needsReport, monthLabel, TEATR_SOURCE, todayISO } from '../lib/format'
+import { daysUntil, eventTimeSource, fmtDate, fmtDateTime, fmtNum, fmtUsd, launchNo, monthKey, needsReport, monthLabel, TEATR_SOURCE, todayISO } from '../lib/format'
 import type { LaunchesIntent } from './Launches'
 import { Icon } from '../components/Icon'
 import { BUDGET_CATEGORIES, budgetCategory } from '../lib/budget'
@@ -218,7 +218,12 @@ export default function Dashboard({ rows: rawRows, loading, onOpenLaunches }: { 
     () =>
       allRows
         .filter(r => r.status === 'в показе' && r.event_date && r.event_date >= today)
-        .sort((a, b) => (a.event_date! < b.event_date! ? -1 : 1))
+        // найближчі — за датою, а в межах дня — за часом початку (події без часу — в кінці дня)
+        .sort((a, b) => {
+          const ka = `${a.event_date} ${a.event_time ?? '99:99'}`
+          const kb = `${b.event_date} ${b.event_time ?? '99:99'}`
+          return ka < kb ? -1 : ka > kb ? 1 : 0
+        })
         .slice(0, 12),
     [allRows, today],
   )
@@ -462,7 +467,7 @@ export default function Dashboard({ rows: rawRows, loading, onOpenLaunches }: { 
                     </span>
                     <span className="up-main">
                       <b>{r.event_name}</b>
-                      <span className="muted small">{r.city} · {fmtDate(r.event_date)} · {r.campaign_type}</span>
+                      <span className="muted small">{fmtDate(r.event_date)}{r.event_time && <>, <b className="up-time" title={`Час події ${eventTimeSource(r.event_time_source)}`}>{r.event_time}</b></>} · {r.city} · {r.campaign_type}</span>
                     </span>
                     <span className="up-budget">{r.daily_budget ? fmtUsd(r.daily_budget) + '/д' : r.total_budget ? fmtUsd(r.total_budget) : '—'}</span>
                   </button>
