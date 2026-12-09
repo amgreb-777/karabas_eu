@@ -645,7 +645,7 @@ export default function Launches({ rows: allRows, loading, canEdit, update, crea
               <Th k="daily_budget" className="num" tip="Добовий бюджет групи, $">Добовий</Th>
               <Th k="total_budget" className="num" tip="Загальний бюджет на весь період, $">Загальний</Th>
               <Th k="spent_usd" className="num" tip={"Фактичні витрати з Meta, $.\nСмужка — частка використаного бюджету (загального або добовий × дні показів); жовта — перевитрата"}>Витрати META</Th>
-              <Th k="tickets_sold" className="num th-wrap" tip={"Продано квитків на подію за звітами Karabas («Разом, шт»).\nСмужка — порівняно з топ-10% продажів серед показаних рядків (повна смужка)"}>Продаж білетів факт</Th>
+              <Th k="tickets_sold" className="num th-wrap" tip={"Продано квитків на подію за звітами Karabas («Разом, шт»).\nСмужка — порівняно з топ-10% продажів серед показаних рядків (повна смужка)"}>Квитків продано</Th>
               <th className="c-check">Запуск</th>
               <th className="c-check">Звіт</th>
               <th className="c-rep" title="Посилання на групу оголошень в Ads Manager">Кабінет</th>

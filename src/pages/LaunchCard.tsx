@@ -171,7 +171,7 @@ export default function LaunchCard({ launch, loading, reports, canEdit, onBack, 
         <Kpi label="Кліки по посиланню" value={fmtNum(clicks)} sub={clicks && spend ? `${fmtUsdCents(spend / clicks)} за клік` : undefined} />
         <Kpi label="Конверсії (покупки)" value={fmtNum(purchases)} sub={purchases && spend ? `${fmtUsdCents(spend / purchases)} за покупку` : 'покупки на сайті з Meta'} accent={!!purchases} />
         <Kpi
-          label="Продаж білетів факт"
+          label="Квитків продано"
           value={l.tickets_sold != null ? fmtNum(l.tickets_sold) : '—'}
           sub={l.tickets_sold == null ? 'події немає у звіті продажів'
             : [l.tickets_detail?.sum ? `${fmtNum(Math.round(l.tickets_detail.sum))} грн` : null,

@@ -128,7 +128,7 @@ export function toCsv(rows: Launch[]): string {
     ['Останній день з показами', l => fmtDate(l.last_impression_date)],
     ['Планове завершення (Meta)', l => (l.adset_end ? fmtDate(kyivDate(l.adset_end)) : null)],
     ['Витрати META, $', l => l.spent_usd],
-    ['Продаж білетів факт, шт', l => l.tickets_sold],
+    ['Квитків продано, шт', l => l.tickets_sold],
     ['Примітка Meta', l => l.meta_comment],
   ]
   const esc = (v: unknown) => {
