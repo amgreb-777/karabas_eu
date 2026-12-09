@@ -73,7 +73,7 @@ const XCOLS: XCol[] = [
   { h: 'Добовий бюджет', w: 12, kind: 'usd', get: l => l.daily_budget },
   { h: 'Загальний бюджет', w: 12, kind: 'usd', get: l => l.total_budget },
   { h: 'Витрати META', w: 14, kind: 'usd', get: l => l.spent_usd },
-  { h: 'Продано квитків', w: 11, kind: 'int', get: l => l.tickets_sold },
+  { h: 'Квитків продано', w: 11, kind: 'int', get: l => l.tickets_sold },
   { h: 'Запуск', w: 8, kind: 'bool', get: l => l.is_launched },
   { h: 'Звіт', w: 7, kind: 'bool', get: l => l.is_reported },
   { h: 'Назва в кабінеті', w: 34, kind: 'wrap', get: l => campaignName(l) },
@@ -130,7 +130,7 @@ export async function exportXlsx(rows: Launch[], meta: ExportMeta, file: string)
     ['Бюджет', Math.round(t.budget), '"$"#,##0'],
     ['Витрати META', Math.round(t.spent), '"$"#,##0'],
     ['Використано бюджету', t.budget ? t.spent / t.budget : '—', '0%'],
-    ['Продано квитків', t.tickets, '#,##0'],
+    ['Квитків продано', t.tickets, '#,##0'],
   ]
   const kpiCols = [1, 3, 5, 8, 11, 14]
   kpis.forEach(([label, value, fmt], i) => {
@@ -205,16 +205,16 @@ export async function exportXlsx(rows: Launch[], meta: ExportMeta, file: string)
   }
   tr.getCell(idx('Загальний бюджет')).value = sum('Загальний бюджет')
   tr.getCell(idx('Витрати META')).value = sum('Витрати META')
-  tr.getCell(idx('Продано квитків')).value = sum('Продано квитків')
+  tr.getCell(idx('Квитків продано')).value = sum('Квитків продано')
   for (let c = 1; c <= last; c++) {
     const cell = tr.getCell(c)
     cell.font = font({ bold: true, color: BRAND.ink })
     cell.border = { top: { style: 'medium', color: { argb: ARGB(BRAND.ink) } } }
-    cell.alignment = { vertical: 'middle', horizontal: c >= idx('Добовий бюджет') && c <= idx('Продано квитків') ? 'right' : 'left' }
+    cell.alignment = { vertical: 'middle', horizontal: c >= idx('Добовий бюджет') && c <= idx('Квитків продано') ? 'right' : 'left' }
   }
   tr.getCell(idx('Загальний бюджет')).numFmt = '"$"#,##0.00'
   tr.getCell(idx('Витрати META')).numFmt = '"$"#,##0.00'
-  tr.getCell(idx('Продано квитків')).numFmt = '#,##0'
+  tr.getCell(idx('Квитків продано')).numFmt = '#,##0'
 
   ws.autoFilter = { from: { row: HEAD, column: 1 }, to: { row: HEAD + Math.max(rows.length, 1), column: last } }
   ws.pageSetup.printTitlesRow = `${HEAD}:${HEAD}`
@@ -293,7 +293,7 @@ export async function exportPdf(rows: Launch[], meta: ExportMeta, file: string) 
 
   const body: unknown[][] = [[
     th('№'), th('Подія'), th('Дата події'), th('Старт РК'), th('Тип РК'), th('Статус'),
-    th('Бюджет', 'right'), th('Витрати META', 'right'), th('Квитки', 'right'),
+    th('Бюджет', 'right'), th('Витрати META', 'right'), th('Квитків продано', 'right'),
   ]]
   for (const r of rows) {
     const past = !!r.event_date && r.event_date < today
@@ -394,7 +394,7 @@ export async function exportPdf(rows: Launch[], meta: ExportMeta, file: string) 
             kpi('Запусків', fmtNum(t.count)),
             kpi('У показі', fmtNum(t.active)),
             kpi('Витрати META', fmtUsd(Math.round(t.spent)), usedPct != null ? `${usedPct}% з ${fmtUsd(Math.round(t.budget))} бюджету` : undefined),
-            kpi('Продано квитків', fmtNum(t.tickets), t.ticketEvents ? `по ${fmtNum(t.ticketEvents)} подіях` : undefined),
+            kpi('Квитків продано', fmtNum(t.tickets), t.ticketEvents ? `по ${fmtNum(t.ticketEvents)} подіях` : undefined),
             kpi('Реклама на квиток', t.tickets ? fmtUsd(Math.round((rows.reduce((s, r) => s + (r.tickets_sold ? r.spent_usd ?? 0 : 0), 0) / t.tickets) * 100) / 100) : '—', 'по подіях з продажами'),
           ]],
         },
