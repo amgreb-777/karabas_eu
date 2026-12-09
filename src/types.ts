@@ -55,7 +55,20 @@ export interface TicketsDetail {
   reserved: number
   sum: number
   currency: string
-  sessions: { title: string; session: string; date: string; time: string | null; city: string; organizer: string; sold: number; reserved: number; qty: number; sum: number }[]
+  /** report — № звіту в списку звітів продажів (з якого взято рядок) */
+  sessions: { title: string; session: string; date: string; time: string | null; city: string; organizer: string; sold: number; reserved: number; qty: number; sum: number; report?: number }[]
+}
+
+/** Знімок продажів на день (launch_ticket_snapshots): «Разом, шт» на момент оновлення. */
+export interface TicketSnapshot {
+  day: string
+  tickets_sold: number
+  sold: number
+  reserved: number
+  sum: number
+  /** cron — щодня о 9:00; manual — кнопка над таблицею; launch — кнопка в картці події */
+  source: 'cron' | 'manual' | 'launch'
+  taken_at: string
 }
 
 export type LaunchDraft = Partial<Omit<Launch, 'id' | 'created_at' | 'updated_at'>>

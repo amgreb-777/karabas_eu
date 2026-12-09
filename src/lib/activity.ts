@@ -261,12 +261,18 @@ export function describe(r: ActivityRow): string | null {
       ].join(', ')
     }
     case 'sales.sync':
+      if (d.mode === 'launch') {
+        const one = d.launch as { qty: number; from: number | null } | null | undefined
+        return one ? `оновлено одну подію: ${Number(one.qty).toLocaleString('uk-UA')} шт${one.from != null && one.from !== one.qty ? ` (було ${Number(one.from).toLocaleString('uk-UA')})` : ''}` : 'подію не знайдено у звіті продажів'
+      }
       if (d.linked_count === undefined) return null
       return [
+        d.mode === 'cron' ? 'щоденне оновлення о 9:00' : null,
         `прив’язано ${d.linked_count}`,
         d.moved_count ? `з іншою датою ${d.moved_count}` : null,
         d.report_total !== undefined ? `у звіті ${Number(d.report_total).toLocaleString('uk-UA')} шт` : null,
         d.unmatched_count ? `без запуску ${d.unmatched_count}` : null,
+        d.snapshots ? `знімків продажів на день ${d.snapshots}` : null,
       ].filter(Boolean).join(', ')
     case 'event_time.sync': {
       if (d.found === undefined) return null

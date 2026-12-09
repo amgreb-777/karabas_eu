@@ -3,7 +3,7 @@ import type { Launch } from '../types'
 import type { ReportsApi } from '../lib/useReports'
 import { downloadReport, openReport, uniqueLabel } from '../lib/useReports'
 import { adsManagerUrl, daysUntil, eventTimeSource, fmtDate, fmtDateTime, fmtNum, fmtUsd, fmtUsdCents, launchNo, needsReport, TEATR_SOURCE } from '../lib/format'
-import { fillDays, useLaunchCard } from '../lib/launchCard'
+import { fillDays, mergeDays, useLaunchCard } from '../lib/launchCard'
 import { ColumnChart } from '../components/Charts'
 import { Icon } from '../components/Icon'
 import AdsetAds from '../components/AdsetAds'
@@ -52,12 +52,23 @@ export default function LaunchCard({ launch, loading, reports, canEdit, onBack, 
   const [switching, setSwitching] = useState(false)
 
   const series = useMemo(() => fillDays(card.daily), [card.daily])
-  const chart = useMemo(() => series.map(d => ({
+  // Спільна шкала днів для витрат і продажів квитків (знімки щодня о 9:00 та ручні оновлення)
+  const rows = useMemo(() => mergeDays(series, card.snapshots), [series, card.snapshots])
+  const chart = useMemo(() => rows.map(d => ({
     key: d.day,
     label: fmtDate(d.day, true),
     value: d.spend,
     hint: `${weekday(d.day)}, ${fmtDate(d.day)} · ${fmtNum(d.link_clicks)} ${plural(d.link_clicks, ['клік', 'кліки', 'кліків'])} · ${fmtNum(d.purchases)} ${plural(d.purchases, ['покупка', 'покупки', 'покупок'])}`,
-  })), [series])
+  })), [rows])
+  const ticketsSeries = useMemo(() => ({
+    label: 'Квитків продано за день',
+    values: rows.map(d => (d.ticketsDelta == null ? null : Math.max(0, d.ticketsDelta))),
+    notes: rows.map(d => d.tickets == null ? null
+      : d.ticketsDelta == null ? `перший знімок, всього ${fmtNum(d.tickets)} шт`
+      : [d.deltaDays > 1 ? `за ${days(d.deltaDays)}` : null, d.ticketsDelta < 0 ? `повернення ${fmtNum(-d.ticketsDelta)} шт` : null, `всього ${fmtNum(d.tickets)} шт`].filter(Boolean).join(' · ')),
+    format: (n: number) => `${fmtNum(n)} шт`,
+  }), [rows])
+  const lastSnap = [...rows].reverse().find(d => d.tickets != null)
 
   if (!launch) {
     return (
@@ -77,6 +88,15 @@ export default function LaunchCard({ launch, loading, reports, canEdit, onBack, 
   const until = daysUntil(l.event_date)
   const url = adsManagerUrl(l)
   const reps = reports.byLaunch.get(l.id) ?? []
+  const detail = l.tickets_detail
+  const updateSales = async () => {
+    const res = await card.refreshSales()
+    if (!res) return
+    setToast(res.launch
+      ? `Продажі оновлено: ${fmtNum(res.launch.qty)} шт${res.launch.from != null && res.launch.from !== res.launch.qty ? ` (було ${fmtNum(res.launch.from)})` : ''}`
+      : 'Події не знайдено у звіті продажів')
+    onChanged?.()
+  }
   const firstDay = series[0]?.day ?? l.first_impression_date
   const lastDay = series[series.length - 1]?.day ?? l.last_impression_date
 
@@ -174,7 +194,8 @@ export default function LaunchCard({ launch, loading, reports, canEdit, onBack, 
           label="Квитків продано"
           value={l.tickets_sold != null ? fmtNum(l.tickets_sold) : '—'}
           sub={l.tickets_sold == null ? 'події немає у звіті продажів'
-            : [l.tickets_detail?.sum ? `${fmtNum(Math.round(l.tickets_detail.sum))} грн` : null,
+            : [lastSnap?.ticketsDelta != null ? `${lastSnap.ticketsDelta >= 0 ? '+' : '−'}${fmtNum(Math.abs(lastSnap.ticketsDelta))} за ${lastSnap.deltaDays > 1 ? days(lastSnap.deltaDays) : 'добу'}` : null,
+               l.tickets_detail?.sum ? `${fmtNum(Math.round(l.tickets_detail.sum))} грн` : null,
                l.tickets_detail?.by === 'moved' ? `у звіті дата ${fmtDate(l.tickets_detail.report_date, true)}` : null,
                l.tickets_synced_at ? `звіт на ${fmtDateTime(l.tickets_synced_at)}` : null].filter(Boolean).join(' · ')}
           title={l.tickets_detail?.sessions.map(x => `${x.session}: ${fmtNum(x.qty)} шт (продано ${fmtNum(x.sold)}, у реалізації ${fmtNum(x.reserved)})`).join('\n')}
@@ -186,7 +207,7 @@ export default function LaunchCard({ launch, loading, reports, canEdit, onBack, 
       <section className="card lc-section">
         <div className="lc-sec-head">
           <div>
-            <h2>Витрати по днях</h2>
+            <h2>Витрати й продажі квитків по днях</h2>
             <p className="muted small">
               {card.syncing ? 'Оновлюю з Meta…' : s ? `Дані Meta на ${fmtDateTime(s.synced_at)}` : l.adset_id ? 'Ще не завантажено' : 'У запуску немає ID групи оголошень'}
               {s?.adset_name && <> · група «{s.adset_name}»</>}
@@ -203,40 +224,54 @@ export default function LaunchCard({ launch, loading, reports, canEdit, onBack, 
           data={chart}
           height={240}
           format={n => fmtUsd(n)}
-          ariaLabel="Витрати по днях"
+          ariaLabel="Витрати Meta і продані квитки по днях"
           emptyText={card.syncing || !card.loaded ? 'Завантаження…' : 'Показів ще не було'}
+          secondary={ticketsSeries}
         />
-        {series.length > 0 && (
+        {card.snapshots.length > 0 && card.snapshots.length < 2 && (
+          <p className="muted small lc-note">Продажі по днях рахуються як різниця між щоденними знімками звіту (щодня о 9:00). Перший знімок — {fmtDate(card.snapshots[0].day)}, приріст з’явиться з наступного.</p>
+        )}
+        {rows.length > 0 && (
           <>
             <button className="link-btn lc-toggle" onClick={() => setShowTable(v => !v)} aria-expanded={showTable}>
-              {showTable ? 'Сховати таблицю' : `Таблиця по днях (${series.length})`} <span aria-hidden>{showTable ? '▴' : '▾'}</span>
+              {showTable ? 'Сховати таблицю' : `Таблиця по днях (${rows.length})`} <span aria-hidden>{showTable ? '▴' : '▾'}</span>
             </button>
             {showTable && (
               <div className="table-wrap lc-days">
                 <table className="table">
                   <thead>
-                    <tr><th>День</th><th className="num">Витрати</th><th className="num">Покази</th><th className="num">Охоплення</th><th className="num">Кліки</th><th className="num">Покупки</th></tr>
+                    <tr>
+                      <th>День</th><th className="num">Витрати</th><th className="num">Покази</th><th className="num">Охоплення</th><th className="num">Кліки</th><th className="num">Покупки</th>
+                      <th className="num" title="Скільки квитків продано за день: різниця між знімками звіту продажів">Квитків за день</th>
+                      <th className="num" title="«Разом, шт» у звіті продажів на цей день (продано + у реалізації)">Квитків усього</th>
+                    </tr>
                   </thead>
                   <tbody>
-                    {series.map(d => (
-                      <tr key={d.day} className={d.spend ? '' : 'muted'}>
+                    {rows.map(d => (
+                      <tr key={d.day} className={d.spend || d.tickets != null ? '' : 'muted'}>
                         <td className="nowrap">{weekday(d.day)}, {fmtDate(d.day)}</td>
                         <td className="num">{fmtUsdCents(d.spend)}</td>
                         <td className="num">{fmtNum(d.impressions)}</td>
                         <td className="num">{fmtNum(d.reach)}</td>
                         <td className="num">{fmtNum(d.link_clicks)}</td>
                         <td className="num">{fmtNum(d.purchases)}</td>
+                        <td className="num" title={d.deltaDays > 1 ? `Приріст за ${days(d.deltaDays)} (між знімками був пропуск)` : undefined}>
+                          {d.ticketsDelta == null ? <span className="muted">—</span> : <b className="t-delta">{d.ticketsDelta > 0 ? '+' : ''}{fmtNum(d.ticketsDelta)}{d.deltaDays > 1 ? '*' : ''}</b>}
+                        </td>
+                        <td className="num">{d.tickets == null ? <span className="muted">—</span> : fmtNum(d.tickets)}</td>
                       </tr>
                     ))}
                   </tbody>
                   <tfoot>
                     <tr>
                       <th>Разом</th>
-                      <th className="num">{fmtUsdCents(series.reduce((a, d) => a + d.spend, 0))}</th>
-                      <th className="num">{fmtNum(series.reduce((a, d) => a + d.impressions, 0))}</th>
+                      <th className="num">{fmtUsdCents(rows.reduce((a, d) => a + d.spend, 0))}</th>
+                      <th className="num">{fmtNum(rows.reduce((a, d) => a + d.impressions, 0))}</th>
                       <th className="num">{fmtNum(s?.reach)}</th>
-                      <th className="num">{fmtNum(series.reduce((a, d) => a + d.link_clicks, 0))}</th>
-                      <th className="num">{fmtNum(series.reduce((a, d) => a + d.purchases, 0))}</th>
+                      <th className="num">{fmtNum(rows.reduce((a, d) => a + d.link_clicks, 0))}</th>
+                      <th className="num">{fmtNum(rows.reduce((a, d) => a + d.purchases, 0))}</th>
+                      <th className="num">{rows.some(d => d.ticketsDelta != null) ? `+${fmtNum(rows.reduce((a, d) => a + (d.ticketsDelta ?? 0), 0))}` : '—'}</th>
+                      <th className="num">{lastSnap ? fmtNum(lastSnap.tickets) : '—'}</th>
                     </tr>
                   </tfoot>
                 </table>
@@ -244,6 +279,85 @@ export default function LaunchCard({ launch, loading, reports, canEdit, onBack, 
             )}
           </>
         )}
+      </section>
+
+      <section className="card lc-section lc-sales" aria-label="Рядок зі звіту продажів">
+        <div className="lc-sec-head">
+          <div>
+            <h2>Продаж квитків · рядок зі звіту</h2>
+            <p className="muted small">
+              {card.salesSyncing ? 'Оновлюю зі звіту продажів Karabas…' : l.tickets_synced_at ? `Звіт продажів Karabas на ${fmtDateTime(l.tickets_synced_at)}` : 'Ще не оновлювалось'}
+              {' · '}для майбутніх подій оновлюється щодня о 9:00
+            </p>
+          </div>
+          {canEdit && (
+            <button className="btn" onClick={updateSales} disabled={card.salesSyncing} title="Підтягнути свіжі продажі цієї події зі звіту продажів Karabas">
+              <Icon name="ticket" className={card.salesSyncing ? 'pulse' : undefined} />{card.salesSyncing ? 'Оновлюю…' : 'Оновити продажі'}
+            </button>
+          )}
+        </div>
+        {card.salesErr && <div className="notice err">{card.salesErr}</div>}
+        {detail?.by === 'moved' && (
+          <div className="notice warn">У звіті продажів подія стоїть на {fmtDate(detail.report_date)}, а в таблиці — на {fmtDate(l.event_date)}. Схоже, подію перенесли.</div>
+        )}
+        {detail && detail.sessions.length ? (
+          <div className="lc-sales-wrap">
+            <table className="table lc-sales-table">
+              <thead>
+                <tr>
+                  <th>Подія</th><th>Захід</th><th>Організатор</th>
+                  <th className="num">Продано, шт</th><th className="num">У реалізації, шт</th><th className="num">Разом, шт</th><th className="num">Сума, грн</th>
+                </tr>
+              </thead>
+              <tbody>
+                {detail.sessions.map((x, i) => (
+                  <tr key={i}>
+                    <td>{x.title}</td>
+                    <td>{x.session}{x.report ? <span className="muted small"> · звіт №{x.report}</span> : null}</td>
+                    <td>{x.organizer || <span className="muted">—</span>}</td>
+                    <td className="num">{fmtNum(x.sold)}</td>
+                    <td className="num">{fmtNum(x.reserved)}</td>
+                    <td className="num"><b>{fmtNum(x.qty)}</b></td>
+                    <td className="num">{fmtNum(Math.round(x.sum))}</td>
+                  </tr>
+                ))}
+              </tbody>
+              {detail.sessions.length > 1 && (
+                <tfoot>
+                  <tr>
+                    <th colSpan={3}>Разом по події</th>
+                    <th className="num">{fmtNum(detail.sold)}</th>
+                    <th className="num">{fmtNum(detail.reserved)}</th>
+                    <th className="num">{fmtNum(l.tickets_sold)}</th>
+                    <th className="num">{fmtNum(Math.round(detail.sum))}</th>
+                  </tr>
+                </tfoot>
+              )}
+            </table>
+          </div>
+        ) : null}
+        {detail && detail.sessions.length ? (
+          <ul className="lc-sales-cards">
+            {detail.sessions.map((x, i) => (
+              <li key={i}>
+                <b>{x.session}</b>
+                <span className="muted small">{[x.organizer, x.report ? `звіт №${x.report}` : null].filter(Boolean).join(' · ')}</span>
+                <dl>
+                  <dt>Продано</dt><dd>{fmtNum(x.sold)}</dd>
+                  <dt>У реалізації</dt><dd>{fmtNum(x.reserved)}</dd>
+                  <dt>Разом, шт</dt><dd><b>{fmtNum(x.qty)}</b></dd>
+                  <dt>Сума</dt><dd>{fmtNum(Math.round(x.sum))} грн</dd>
+                </dl>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="muted">
+            Події немає у звітах продажів Karabas: її рядок шукається за назвою, датою та містом.
+            {canEdit ? ' Якщо продаж уже відкрито, натисніть «Оновити продажі».' : ''}
+          </p>
+        )}
+        <p className="muted small lc-note">«Квитків продано» = «Разом, шт» зі звіту (продано + у реалізації), сума по всіх сеансах події цього дня.</p>
       </section>
 
       <AdsetAds data={card.ads} syncing={card.adsSyncing} error={card.adsErr} hasAdset={!!l.adset_id} onRefresh={card.refreshAds} />

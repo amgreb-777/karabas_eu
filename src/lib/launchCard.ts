@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { supabase } from '../supabase'
-import type { Launch } from '../types'
+import type { Launch, TicketSnapshot } from '../types'
 
 /** Картка запуску доступна для таблиці 2026 року, якщо старт РК або сама подія — від 01.09.2026
  *  (довгі кампанії, запущені раніше, з подією восени — теж). */
@@ -168,11 +168,37 @@ export function useLaunchCard(launch: Launch | undefined) {
     return (res?.adset_status as string | null) ?? null
   }, [id, loadStats])
 
+  // Продаж квитків: знімки по днях (launch_ticket_snapshots) + оновлення однієї події зі звіту продажів
+  const [snapshots, setSnapshots] = useState<TicketSnapshot[]>([])
+  const [salesSyncing, setSalesSyncing] = useState(false)
+  const [salesErr, setSalesErr] = useState<string | null>(null)
+  const loadSnapshots = useCallback(async () => {
+    if (!id) return
+    const { data } = await supabase.from('launch_ticket_snapshots').select('day,tickets_sold,sold,reserved,sum,source,taken_at').eq('launch_id', id).order('day')
+    setSnapshots(((data as TicketSnapshot[] | null) ?? []).map(r => ({ ...r, sum: Number(r.sum) })))
+  }, [id])
+  /** Повертає звіт sync-sales: launch — знайдений рядок або null, якщо події немає у звіті. */
+  const refreshSales = useCallback(async () => {
+    if (!id) return null
+    setSalesSyncing(true)
+    setSalesErr(null)
+    try {
+      return await invoke('sync-sales', { launch_id: id }) as { launch: { qty: number; from: number | null } | null }
+    } catch (e) {
+      setSalesErr((e as Error).message)
+      return null
+    } finally {
+      await loadSnapshots()
+      setSalesSyncing(false)
+    }
+  }, [id, loadSnapshots])
+
   useEffect(() => {
     if (!id) return
     let alive = true
     setLoaded(false)
-    setStats(null); setDaily([]); setStatsErr(null); setAds(null); setAdsErr(null)
+    setStats(null); setDaily([]); setStatsErr(null); setAds(null); setAdsErr(null); setSnapshots([]); setSalesErr(null)
+    loadSnapshots()
     loadStats().then(st => {
       if (!alive) return
       setLoaded(true)
@@ -188,7 +214,7 @@ export function useLaunchCard(launch: Launch | undefined) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id])
 
-  return { stats, daily, loaded, syncing, statsErr, refreshStats, setAdsetStatus, ads, adsSyncing, adsErr, refreshAds }
+  return { stats, daily, loaded, syncing, statsErr, refreshStats, setAdsetStatus, ads, adsSyncing, adsErr, refreshAds, snapshots, salesSyncing, salesErr, refreshSales }
 }
 
 /** Рядки без показів на краях (Meta інколи повертає нулі після зупинки) відкидаємо. */
@@ -210,6 +236,42 @@ export function fillDays(all: DailyStat[]): DailyStat[] {
   for (let d = new Date(rows[0].day + 'T00:00:00Z'); d <= end; d.setUTCDate(d.getUTCDate() + 1)) {
     const key = d.toISOString().slice(0, 10)
     out.push(byDay.get(key) ?? { day: key, spend: 0, impressions: 0, reach: 0, link_clicks: 0, purchases: 0 })
+  }
+  return out
+}
+
+/** Рядок графіка й таблиці по днях: витрати з Meta + продажі квитків зі знімків. */
+export interface DayRow extends DailyStat {
+  /** «Разом, шт» на цей день (знімок), null — знімка немає */
+  tickets: number | null
+  /** Продано за день = знімок − попередній знімок; null — немає з чим порівняти */
+  ticketsDelta: number | null
+  /** Скільки днів охоплює приріст (якщо між знімками були пропуски) */
+  deltaDays: number
+}
+
+const EMPTY_DAY = (day: string): DailyStat => ({ day, spend: 0, impressions: 0, reach: 0, link_clicks: 0, purchases: 0 })
+
+/** Спільна шкала днів: від першого до останнього дня з показами або знімком продажів, без пропусків. */
+export function mergeDays(spend: DailyStat[], snaps: TicketSnapshot[]): DayRow[] {
+  const keys = [...spend.map(d => d.day), ...snaps.map(s => s.day)].sort()
+  if (!keys.length) return []
+  const bySpend = new Map(spend.map(d => [d.day, d]))
+  const bySnap = new Map(snaps.map(s => [s.day, s]))
+  const out: DayRow[] = []
+  let prev: { day: string; qty: number } | null = null
+  const end = new Date(keys[keys.length - 1] + 'T00:00:00Z')
+  for (let d = new Date(keys[0] + 'T00:00:00Z'); d <= end; d.setUTCDate(d.getUTCDate() + 1)) {
+    const day = d.toISOString().slice(0, 10)
+    const s = bySnap.get(day)
+    const gap: number = prev ? Math.round((Date.parse(day) - Date.parse(prev.day)) / 86400_000) : 0
+    out.push({
+      ...(bySpend.get(day) ?? EMPTY_DAY(day)),
+      tickets: s ? s.tickets_sold : null,
+      ticketsDelta: s && prev ? s.tickets_sold - prev.qty : null,
+      deltaDays: s && prev ? gap : 0,
+    })
+    if (s) prev = { day, qty: s.tickets_sold }
   }
   return out
 }
