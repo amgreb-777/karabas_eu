@@ -630,7 +630,7 @@ export default function Launches({ rows: allRows, loading, canEdit, update, crea
               <Th k="start_date" tip="Дата старту рекламної кампанії за планом">Старт</Th>
               <th className="th-pair" aria-sort={sort.key === 'event_date' || sort.key === 'event_time' ? (sort.dir === 1 ? 'ascending' : 'descending') : 'none'}>
                 <button className="th-btn" onClick={() => toggleSort('event_date')} title={'Дата події; позначка — скільки днів лишилось\nНатисніть, щоб відсортувати за датою й часом'}>
-                  Подія<span className="sort-ind">{sort.key === 'event_date' ? (sort.dir === 1 ? '▲' : '▼') : ''}</span>
+                  Дата події<span className="sort-ind">{sort.key === 'event_date' ? (sort.dir === 1 ? '▲' : '▼') : ''}</span>
                 </button>
                 <button className="th-btn th-sub" onClick={() => toggleSort('event_time')} title={'Сортувати лише за часом початку (ранні → пізні); однаковий час — за датою'}>
                   час<span className="sort-ind">{sort.key === 'event_time' ? (sort.dir === 1 ? '▲' : '▼') : ''}</span>
@@ -644,7 +644,7 @@ export default function Launches({ rows: allRows, loading, canEdit, update, crea
               <Th k="show_end" className="th-wrap" tip={"Останній день показів; для активних груп — планове завершення з Meta («план»).\nСмужка — скільки минуло з періоду показів"}>Кінець показів</Th>
               <Th k="daily_budget" className="num" tip="Добовий бюджет групи, $">Добовий</Th>
               <Th k="total_budget" className="num" tip="Загальний бюджет на весь період, $">Загальний</Th>
-              <Th k="spent_usd" className="num" tip={"Фактичні витрати з Meta, $.\nСмужка — частка використаного бюджету (загального або добовий × дні показів); жовта — перевитрата"}>Витрачено</Th>
+              <Th k="spent_usd" className="num" tip={"Фактичні витрати з Meta, $.\nСмужка — частка використаного бюджету (загального або добовий × дні показів); жовта — перевитрата"}>Витрати META</Th>
               <Th k="tickets_sold" className="num th-wrap" tip={"Продано квитків на подію за звітами Karabas («Разом, шт»).\nСмужка — порівняно з топ-10% продажів серед показаних рядків (повна смужка)"}>Продаж білетів факт</Th>
               <th className="c-check">Запуск</th>
               <th className="c-check">Звіт</th>
