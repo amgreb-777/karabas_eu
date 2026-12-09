@@ -1,6 +1,7 @@
 // Оновлення з Meta Ads для майбутніх подій і тих, що минули за останні RECENT_DAYS днів:
 // «Витрачено», перший і останній день з показами, статус групи в кабінеті.
 // Викликати можуть власник і редактори. Токен Meta (ads_read) — у секреті META_ACCESS_TOKEN.
+// Щодня о 9:00 за Києвом функцію викликає pg_cron (заголовок x-cron-token = app_settings.cron_token, тіло { "cron": true }).
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts'
 import { createClient } from 'jsr:@supabase/supabase-js@2'
 
@@ -212,12 +213,26 @@ Deno.serve(async req => {
     auth: { persistSession: false, autoRefreshToken: false },
   })
 
-  const jwt = (req.headers.get('Authorization') ?? '').replace(/^Bearer\s+/i, '')
-  const { data: authData } = await admin.auth.getUser(jwt)
-  const caller = authData?.user
-  if (!caller) return json({ error: 'Потрібно увійти' }, 401)
-  const { data: me } = await admin.from('workspace_members').select('role, email').eq('user_id', caller.id).maybeSingle()
-  if (me?.role !== 'owner' && me?.role !== 'editor') return json({ error: 'Оновлювати витрати можуть власник і редактори' }, 403)
+  const body = await req.json().catch(() => ({}))
+  // Щоденний запуск з pg_cron: перевіряємо токен і годину (cron стартує о 06:00 і 07:00 UTC — одна з них 9:00 у Києві)
+  const cronToken = req.headers.get('x-cron-token')
+  let caller: { id: string; email?: string } | null = null
+  let me: { role: string; email: string | null } | null = null
+  if (cronToken) {
+    const { data: t } = await admin.from('app_settings').select('value').eq('key', 'cron_token').maybeSingle()
+    if (!t?.value || t.value !== cronToken) return json({ error: 'Невірний токен' }, 401)
+    const hour = Number(new Date().toLocaleString('en-GB', { timeZone: 'Europe/Kyiv', hour: '2-digit', hourCycle: 'h23' }))
+    if (body?.force !== true && hour !== 9) return json({ ok: true, skipped: true, reason: `у Києві ${hour}:00, оновлення о 9:00` })
+  } else {
+    const jwt = (req.headers.get('Authorization') ?? '').replace(/^Bearer\s+/i, '')
+    const { data: authData } = await admin.auth.getUser(jwt)
+    caller = authData?.user ?? null
+    if (!caller) return json({ error: 'Потрібно увійти' }, 401)
+    const { data: m } = await admin.from('workspace_members').select('role, email').eq('user_id', caller.id).maybeSingle()
+    me = m
+    if (me?.role !== 'owner' && me?.role !== 'editor') return json({ error: 'Оновлювати витрати можуть власник і редактори' }, 403)
+  }
+  const mode: 'cron' | 'manual' = cronToken ? 'cron' : 'manual'
 
   const token = Deno.env.get('META_ACCESS_TOKEN')
   if (!token) return json({ error: 'Не налаштовано доступ до Meta: додайте секрет META_ACCESS_TOKEN у Supabase' }, 500)
@@ -326,6 +341,7 @@ Deno.serve(async req => {
   // Групи, яких Meta не віддала, — з подіями, до яких вони прив'язані
   const failed = result.failed.map(f => ({ ...f, launches: rows.filter(r => r.adset_id!.trim() === f.id).map(snap) }))
   const report = {
+    mode,
     from,
     checked: rows.length,
     adsets: ids.length,
@@ -344,8 +360,8 @@ Deno.serve(async req => {
 
   // Журнал дій: міні-звіт оновлення (окремі рядки, змінені сервісом, тригер не пише)
   const { error: logErr } = await admin.from('activity_log').insert({
-    user_id: caller.id,
-    actor_email: me?.email ?? caller.email,
+    user_id: caller?.id ?? null,
+    actor_email: caller ? me?.email ?? caller.email : 'Автоматично · щодня о 9:00',
     action: 'spend.refresh',
     details: { ...report, failed: failed.length, changes: changes.slice(0, 200), failed_items: failed.slice(0, 50), status_changes: statusChanges.slice(0, 200) },
   })

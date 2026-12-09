@@ -496,7 +496,7 @@ export default function Launches({ rows: allRows, loading, canEdit, update, crea
               disabled={salesSync}
               onClick={syncSales}
               aria-label="Оновити продажі квитків"
-              title={'Підтягнути фактичний продаж квитків (стовпчик «Разом, шт») з усіх підключених звітів продажів Karabas і прив’язати до запусків за подією, датою й містом' + (lastSales ? `\nОстаннє оновлення: ${fmtDateTime(lastSales)}` : '')}
+              title={'Підтягнути фактичний продаж квитків (стовпчик «Разом, шт») з усіх підключених звітів продажів Karabas і прив’язати до запусків за подією, датою й містом. Автоматично — щодня о 9:00' + (lastSales ? `\nОстаннє оновлення: ${fmtDateTime(lastSales)}` : '')}
             >
               <Icon name="ticket" className={salesSync ? 'pulse' : undefined} /><span className="hide-sm">{salesSync ? 'Оновлюю продажі…' : 'Оновити продажі'}</span><span className="show-sm">Продажі</span>
             </button>
@@ -507,7 +507,7 @@ export default function Launches({ rows: allRows, loading, canEdit, update, crea
               disabled={syncing}
               onClick={syncSpend}
               aria-label="Оновити витрати з Meta Ads"
-              title={'Підтягнути з Meta Ads фактичні витрати, статус групи оголошень і дати першого/останнього показу — для майбутніх подій і тих, що минули за останні 14 днів' + (lastSync ? `\nОстаннє оновлення: ${fmtDateTime(lastSync)}` : '')}
+              title={'Підтягнути з Meta Ads фактичні витрати, статус групи оголошень і дати першого/останнього показу — для майбутніх подій і тих, що минули за останні 14 днів. Автоматично — щодня о 9:00' + (lastSync ? `\nОстаннє оновлення: ${fmtDateTime(lastSync)}` : '')}
             >
               <Icon name="refresh" className={syncing ? 'spin' : undefined} /><span className="hide-sm">{syncing ? 'Оновлюю…' : 'Оновити витрати'}</span><span className="show-sm">Витрати</span>
             </button>
