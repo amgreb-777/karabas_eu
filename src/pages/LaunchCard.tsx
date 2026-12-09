@@ -252,6 +252,8 @@ export default function LaunchCard({ launch, loading, reports, canEdit, onBack, 
         <section className="card lc-section">
           <h2>Дані запуску</h2>
           <dl className="lc-dl">
+            <Field k="Дата події" v={l.event_date ? `${weekday(l.event_date)}, ${fmtDate(l.event_date)}` : null} />
+            <Field k="Час події" v={l.event_time ? `${l.event_time} · ${eventTimeSource(l.event_time_source)}` : null} />
             <Field k="Тип РК" v={l.campaign_type} />
             <Field k="Статус" v={l.status} />
             <Field k="Добовий бюджет" v={l.daily_budget != null ? fmtUsd(l.daily_budget) : null} />
