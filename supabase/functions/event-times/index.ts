@@ -4,6 +4,7 @@
 //    запасний варіант — час сеансів зі звіту продажів (tickets_detail.sessions).
 // Пише launches.event_time («19:00» або «15:30, 18:00») і event_time_source. Викликати можуть власник і редактори.
 // Тіло: {} | { "dry_run": true } | { "all": true } — перезаписати й уже заповнений час (крім ручного).
+// Щодня о 9:01 за Києвом (після синхронізації з таблицями) pg_cron викликає функцію з x-cron-token і { "cron": true }.
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts'
 import { createClient } from 'jsr:@supabase/supabase-js@2'
 
@@ -94,14 +95,26 @@ Deno.serve(async req => {
   const admin = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, {
     auth: { persistSession: false, autoRefreshToken: false },
   })
-  const jwt = (req.headers.get('Authorization') ?? '').replace(/^Bearer\s+/i, '')
-  const { data: authData } = await admin.auth.getUser(jwt)
-  const caller = authData?.user
-  if (!caller) return json({ error: 'Потрібно увійти' }, 401)
-  const { data: me } = await admin.from('workspace_members').select('role, email').eq('user_id', caller.id).maybeSingle()
-  if (me?.role !== 'owner' && me?.role !== 'editor') return json({ error: 'Оновлювати час подій можуть власник і редактори' }, 403)
-
   const body = await req.json().catch(() => ({}))
+  // Щоденний запуск з pg_cron: перевіряємо токен і годину (cron стартує о 06:01 і 07:01 UTC — одна з них 9:01 у Києві)
+  const cronToken = req.headers.get('x-cron-token')
+  let caller: { id: string; email?: string } | null = null
+  let me: { role: string; email: string | null } | null = null
+  if (cronToken) {
+    const { data: t } = await admin.from('app_settings').select('value').eq('key', 'cron_token').maybeSingle()
+    if (!t?.value || t.value !== cronToken) return json({ error: 'Невірний токен' }, 401)
+    const hour = Number(new Date().toLocaleString('en-GB', { timeZone: 'Europe/Kyiv', hour: '2-digit', hourCycle: 'h23' }))
+    if (body?.force !== true && hour !== 9) return json({ ok: true, skipped: true, reason: `у Києві ${hour}:00, оновлення о 9:01` })
+  } else {
+    const jwt = (req.headers.get('Authorization') ?? '').replace(/^Bearer\s+/i, '')
+    const { data: authData } = await admin.auth.getUser(jwt)
+    caller = authData?.user ?? null
+    if (!caller) return json({ error: 'Потрібно увійти' }, 401)
+    const { data: m } = await admin.from('workspace_members').select('role, email').eq('user_id', caller.id).maybeSingle()
+    me = m
+    if (me?.role !== 'owner' && me?.role !== 'editor') return json({ error: 'Оновлювати час подій можуть власник і редактори' }, 403)
+  }
+
   const dry = body?.dry_run === true
   const all = body?.all === true
   const today = new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Kyiv' })
@@ -191,8 +204,8 @@ Deno.serve(async req => {
   }
   if (!dry && updated) {
     await admin.from('activity_log').insert({
-      user_id: caller.id, actor_email: me.email ?? caller.email, action: 'event_time.sync',
-      details: { found: patches.size, updated, by_source: bySource, missing: misses.length },
+      user_id: caller?.id ?? null, actor_email: caller ? me?.email ?? caller.email : 'Автоматично · щодня о 9:00', action: 'event_time.sync',
+      details: { ...(cronToken ? { mode: 'cron' } : {}), found: patches.size, updated, by_source: bySource, missing: misses.length },
     })
   }
   return json(report)

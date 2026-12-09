@@ -211,6 +211,7 @@ export default function LaunchCard({ launch, loading, reports, canEdit, onBack, 
             <p className="muted small">
               {card.syncing ? 'Оновлюю з Meta…' : s ? `Дані Meta на ${fmtDateTime(s.synced_at)}` : l.adset_id ? 'Ще не завантажено' : 'У запуску немає ID групи оголошень'}
               {s?.adset_name && <> · група «{s.adset_name}»</>}
+              {l.adset_id && <> · під час показів оновлюється щодня о 9:00</>}
             </p>
           </div>
           {l.adset_id && (

@@ -2,6 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { supabase } from '../supabase'
 import type { Launch, LaunchDraft } from '../types'
 import { metaShort, showEnd } from '../lib/metaStatus'
+import { urlKey } from '../lib/urlSearch'
+import { parseTerms, termMatches } from '../lib/search'
 import { adsManagerUrl, daysUntil, download, eventTimeSource, fmtDate, fmtDateTime, fmtNum, fmtUsd, fmtUsdCents, launchNo, monthKey, monthLabel, needsReport, TEATR_SOURCE, toCsv, todayISO } from '../lib/format'
 import { Icon } from '../components/Icon'
 import LaunchEditor from '../components/LaunchEditor'
@@ -163,7 +165,7 @@ export default function Launches({ rows: allRows, loading, canEdit, update, crea
   ].filter(Boolean).join(' ')
 
   const filtered = useMemo(() => {
-    const needle = q.trim().toLowerCase()
+    const terms = parseTerms(q)
     const out = rows.filter(r => {
       if (status && r.status !== status) return false
       if (src && (r.source === TEATR_SOURCE) !== (src === 'teatr')) return false
@@ -177,9 +179,11 @@ export default function Launches({ rows: allRows, loading, canEdit, update, crea
       if (period === 'past' && !(r.event_date && r.event_date < today)) return false
       if (flag === 'not_launched' && r.is_launched) return false
       if (flag === 'not_reported' && (r.is_reported || !r.is_launched || !needsReport(r))) return false
-      if (needle) {
-        const hay = [launchNo(r), r.event_name, r.city, r.campaign_type, r.adset_id, r.note, r.event_url, r.brief].join(' ').toLowerCase()
-        if (!hay.includes(needle)) return false
+      if (terms.length) {
+        const hay = [launchNo(r), r.event_name, r.city, r.campaign_type, r.adset_id, r.note, r.event_url, urlKey(r.event_url), r.brief].join(' ').toLowerCase()
+        // Умови через кому — мають збігтися всі. Посилання шукаємо з нормалізацією
+        // (мова, /order/, параметри, слеш, піддомен karabas.com), дату — за датою події.
+        if (!terms.every(t => termMatches(t, hay, r.event_url, r.event_date))) return false
       }
       return true
     })
@@ -485,7 +489,7 @@ export default function Launches({ rows: allRows, loading, canEdit, update, crea
               disabled={sheetSync}
               onClick={syncSheets}
               aria-label="Синхронізувати з робочими таблицями"
-              title={'Підтягнути нові рядки з робочих Google-таблиць «Карабас target UKR» і «запуски teatr.org» та доповнити порожні поля наявних запусків.\nПравки, зроблені в застосунку, не перезаписуються.'}
+              title={'Підтягнути нові рядки з робочих Google-таблиць «Карабас target UKR» і «запуски teatr.org» та доповнити порожні поля наявних запусків.\nПравки, зроблені в застосунку, не перезаписуються. Автоматично — щодня о 9:00.'}
             >
               <Icon name="table" className={sheetSync ? 'pulse' : undefined} /><span className="hide-sm">{sheetSync ? 'Синхронізую…' : 'Синхронізувати з таблицями'}</span><span className="show-sm">Таблиці</span>
             </button>
@@ -523,7 +527,7 @@ export default function Launches({ rows: allRows, loading, canEdit, update, crea
       <div className="toolbar">
         <label className="search">
           <Icon name="search" size={16} />
-          <input type="search" placeholder="Пошук: подія, місто, ID, №…" value={q} onChange={e => setQ(e.target.value)} />
+          <input type="search" placeholder="Пошук через кому: посилання, місто, дата 13.12…" title="Кілька умов через кому — показуються запуски, що підходять під усі. Напр.: kyiv.karabas.com/назва-події, Київ, 13.12 (дата події: 13.12, 13.12.2026, 12.2026)" value={q} onChange={e => setQ(e.target.value)} />
         </label>
         <div className="seg" role="group" aria-label="Період">
           {(['all', 'upcoming', 'past'] as Period[]).map(p => (
