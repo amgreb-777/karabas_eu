@@ -1,0 +1,429 @@
+/**
+ * Експорт таблиці запусків у оформлені файли: Excel (.xlsx) і PDF.
+ * Бібліотеки важкі, тому вантажаться лише в момент експорту (динамічний import).
+ * Стиль — мінімалістичний, у фірмових кольорах Карабаса: білий, графітовий, коралово-червоний акцент.
+ */
+import type { Launch } from '../types'
+import { adsManagerUrl, campaignName, fmtDate, fmtDateTime, fmtNum, fmtUsd, launchNo, TEATR_SOURCE, todayISO } from './format'
+import { metaShort, showEnd } from './metaStatus'
+import { budgetOf } from '../components/InfoBar'
+
+const BRAND = {
+  accent: '#E8432E',
+  ink: '#16161A',
+  text: '#2B2B30',
+  muted: '#8C8C94',
+  hair: '#E7E5E2',
+  paper: '#FAF8F6',
+  today: '#FFF6DF',
+  good: '#1F8A4C',
+}
+const ARGB = (hex: string) => 'FF' + hex.replace('#', '').toUpperCase()
+
+export interface ExportMeta {
+  /** Наприклад: «Таблиця 2026» */
+  scope: string
+  /** Активні фільтри людською мовою */
+  filters: string[]
+  lastSpend?: string | null
+  lastSales?: string | null
+}
+
+interface Totals { count: number; active: number; budget: number; spent: number; tickets: number; ticketEvents: number }
+function totals(rows: Launch[]): Totals {
+  return rows.reduce<Totals>((t, r) => {
+    t.count++
+    if (r.status === 'в показе') t.active++
+    t.budget += budgetOf(r)?.amount ?? 0
+    t.spent += r.spent_usd ?? 0
+    if (r.tickets_sold != null) { t.tickets += r.tickets_sold; t.ticketEvents++ }
+    return t
+  }, { count: 0, active: 0, budget: 0, spent: 0, tickets: 0, ticketEvents: 0 })
+}
+
+const nowLabel = () => fmtDateTime(new Date().toISOString())
+const statusLabel = (s: string | null) => (s === 'в показе' ? 'в показі' : s ?? '')
+const saveBlob = (blob: Blob, name: string) => {
+  const a = document.createElement('a')
+  a.href = URL.createObjectURL(blob)
+  a.download = name
+  a.click()
+  setTimeout(() => URL.revokeObjectURL(a.href), 1500)
+}
+
+/* ───────────────────────────── Excel ───────────────────────────── */
+
+type Kind = 'text' | 'wrap' | 'date' | 'usd' | 'int' | 'link' | 'bool'
+interface XCol { h: string; w: number; kind: Kind; get: (l: Launch) => unknown }
+
+const toDate = (iso: string | null | undefined) => (iso ? new Date(iso.slice(0, 10) + 'T00:00:00Z') : null)
+
+const XCOLS: XCol[] = [
+  { h: '№', w: 7, kind: 'text', get: l => launchNo(l) },
+  { h: 'Подія', w: 36, kind: 'wrap', get: l => l.event_name },
+  { h: 'Місто', w: 14, kind: 'text', get: l => l.city },
+  { h: 'Дата події', w: 11.5, kind: 'date', get: l => toDate(l.event_date) },
+  { h: 'Старт РК', w: 11.5, kind: 'date', get: l => toDate(l.start_date) },
+  { h: 'Тип РК', w: 25, kind: 'text', get: l => l.campaign_type },
+  { h: 'Статус', w: 11, kind: 'text', get: l => statusLabel(l.status) },
+  { h: 'Статус у Meta', w: 14, kind: 'text', get: l => metaShort(l.meta_status)?.label ?? null },
+  { h: 'Перший показ', w: 11.5, kind: 'date', get: l => toDate(l.first_impression_date) },
+  { h: 'Кінець показів', w: 11.5, kind: 'date', get: l => toDate(showEnd(l).date) },
+  { h: 'Добовий бюджет', w: 12, kind: 'usd', get: l => l.daily_budget },
+  { h: 'Загальний бюджет', w: 12, kind: 'usd', get: l => l.total_budget },
+  { h: 'Витрачено', w: 12, kind: 'usd', get: l => l.spent_usd },
+  { h: 'Продано квитків', w: 11, kind: 'int', get: l => l.tickets_sold },
+  { h: 'Запуск', w: 8, kind: 'bool', get: l => l.is_launched },
+  { h: 'Звіт', w: 7, kind: 'bool', get: l => l.is_reported },
+  { h: 'Назва в кабінеті', w: 34, kind: 'wrap', get: l => campaignName(l) },
+  { h: 'ID групи (ad set)', w: 19, kind: 'text', get: l => l.adset_id },
+  { h: 'Ads Manager', w: 12, kind: 'link', get: l => adsManagerUrl(l) },
+  { h: 'Сторінка події', w: 12, kind: 'link', get: l => l.event_url },
+  { h: 'Таблиця', w: 10, kind: 'text', get: l => (l.source === TEATR_SOURCE ? 'teatr.org' : 'основна') },
+  { h: 'Примітка', w: 30, kind: 'wrap', get: l => l.note },
+]
+
+export async function exportXlsx(rows: Launch[], meta: ExportMeta, file: string) {
+  const mod = await import('exceljs')
+  const ExcelJS = (mod as unknown as { default?: typeof mod }).default ?? mod
+  const wb = new ExcelJS.Workbook()
+  wb.creator = 'Карабас · Запуски РК'
+  wb.created = new Date()
+  const t = totals(rows)
+  const today = todayISO()
+  const font = (o: Partial<{ size: number; bold: boolean; color: string; italic: boolean }> = {}) =>
+    ({ name: 'Calibri', size: o.size ?? 10, bold: o.bold, italic: o.italic, color: { argb: ARGB(o.color ?? BRAND.text) } })
+  const hair = { style: 'thin' as const, color: { argb: ARGB(BRAND.hair) } }
+
+  const ws = wb.addWorksheet('Запуски', {
+    views: [{ state: 'frozen', ySplit: 8, xSplit: 2, showGridLines: false }],
+    pageSetup: { orientation: 'landscape', paperSize: 9, fitToPage: true, fitToWidth: 1, fitToHeight: 0, margins: { left: 0.4, right: 0.4, top: 0.5, bottom: 0.5, header: 0.2, footer: 0.2 } },
+    headerFooter: { oddFooter: '&L&8Карабас · Запуски РК&R&8стор. &P з &N' },
+  })
+  ws.columns = XCOLS.map(c => ({ width: c.w }))
+  const last = XCOLS.length
+
+  // Шапка: бренд, назва звіту, службовий рядок
+  ws.getRow(1).height = 30
+  ws.getCell(1, 1).value = 'Карабас'
+  ws.getCell(1, 1).font = font({ size: 22, bold: true, color: BRAND.accent })
+  ws.getCell(1, 3).value = 'Звіт по запусках реклами'
+  ws.getCell(1, 3).font = font({ size: 14, bold: true, color: BRAND.ink })
+  ws.getCell(1, 3).alignment = { vertical: 'bottom' }
+  ws.getCell(1, 1).alignment = { vertical: 'bottom' }
+  ws.getCell(2, 1).value = [meta.scope, meta.filters.length ? meta.filters.join(' · ') : 'усі запуски'].join('  ·  ')
+  ws.getCell(2, 1).font = font({ size: 10, color: BRAND.text })
+  ws.getCell(3, 1).value = [
+    `Сформовано ${nowLabel()}`,
+    meta.lastSpend ? `витрати Meta на ${fmtDateTime(meta.lastSpend)}` : null,
+    meta.lastSales ? `продажі Karabas на ${fmtDateTime(meta.lastSales)}` : null,
+  ].filter(Boolean).join('  ·  ')
+  ws.getCell(3, 1).font = font({ size: 9, color: BRAND.muted })
+  // Тонка акцентна лінія під шапкою
+  for (let c = 1; c <= last; c++) ws.getCell(3, c).border = { bottom: { style: 'medium', color: { argb: ARGB(BRAND.accent) } } }
+
+  // Плитки-підсумки: підпис дрібно, значення великим
+  const kpis: [string, string | number, string?][] = [
+    ['Запусків', t.count, '#,##0'],
+    ['У показі', t.active, '#,##0'],
+    ['Бюджет', Math.round(t.budget), '"$"#,##0'],
+    ['Витрачено', Math.round(t.spent), '"$"#,##0'],
+    ['Використано бюджету', t.budget ? t.spent / t.budget : '—', '0%'],
+    ['Продано квитків', t.tickets, '#,##0'],
+  ]
+  const kpiCols = [1, 3, 5, 8, 11, 14]
+  kpis.forEach(([label, value, fmt], i) => {
+    const col = kpiCols[i]
+    const l = ws.getCell(5, col)
+    l.value = label.toUpperCase()
+    l.font = font({ size: 8, bold: true, color: BRAND.muted })
+    const v = ws.getCell(6, col)
+    v.value = value
+    v.font = font({ size: 16, bold: true, color: BRAND.ink })
+    v.alignment = { horizontal: 'left' }
+    if (fmt && typeof value === 'number') v.numFmt = fmt
+  })
+  ws.getRow(6).height = 24
+
+  // Заголовки таблиці
+  const HEAD = 8
+  const head = ws.getRow(HEAD)
+  head.height = 30
+  XCOLS.forEach((c, i) => {
+    const cell = head.getCell(i + 1)
+    cell.value = c.h
+    cell.font = font({ size: 9, bold: true, color: '#FFFFFF' })
+    cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: ARGB(BRAND.ink) } }
+    cell.alignment = { vertical: 'middle', horizontal: ['usd', 'int'].includes(c.kind) ? 'right' : ['bool', 'date'].includes(c.kind) ? 'center' : 'left', wrapText: true }
+    cell.border = { bottom: { style: 'medium', color: { argb: ARGB(BRAND.accent) } } }
+  })
+
+  // Рядки
+  rows.forEach((r, i) => {
+    const row = ws.getRow(HEAD + 1 + i)
+    const past = !!r.event_date && r.event_date < today
+    const isToday = r.event_date === today
+    XCOLS.forEach((c, j) => {
+      const cell = row.getCell(j + 1)
+      const v = c.get(r)
+      if (c.kind === 'link') {
+        cell.value = v ? { text: 'відкрити ↗', hyperlink: String(v) } : null
+        cell.font = { ...font({ color: v ? BRAND.accent : BRAND.muted }), underline: !!v }
+      } else if (c.kind === 'bool') {
+        cell.value = v ? '✓' : ''
+        cell.font = font({ bold: true, color: BRAND.good })
+      } else {
+        cell.value = v === undefined || v === '' ? null : (v as string | number | Date | null)
+        cell.font = font({ color: past ? BRAND.muted : BRAND.text, bold: j === 1 && !past })
+      }
+      if (c.kind === 'usd') cell.numFmt = '"$"#,##0.00'
+      if (c.kind === 'int') cell.numFmt = '#,##0'
+      if (c.kind === 'date') cell.numFmt = 'dd.mm.yyyy'
+      cell.alignment = {
+        vertical: 'top',
+        wrapText: c.kind === 'wrap',
+        horizontal: ['usd', 'int'].includes(c.kind) ? 'right' : ['bool', 'date'].includes(c.kind) ? 'center' : 'left',
+      }
+      cell.border = { bottom: hair }
+      if (isToday) cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: ARGB(BRAND.today) } }
+    })
+  })
+
+  // Підсумковий рядок
+  const tr = ws.getRow(HEAD + rows.length + 1)
+  tr.height = 22
+  const idx = (h: string) => XCOLS.findIndex(c => c.h === h) + 1
+  tr.getCell(1).value = 'Разом'
+  tr.getCell(2).value = `${fmtNum(t.count)} запусків`
+  // SUBTOTAL рахує лише видимі рядки — підсумок змінюється разом з автофільтром Excel
+  const sum = (h: string) => {
+    const c = XCOLS[idx(h) - 1]
+    const col = ws.getColumn(idx(h)).letter
+    const result = rows.reduce((a, r) => a + (Number(c.get(r)) || 0), 0)
+    return { formula: `SUBTOTAL(9,${col}${HEAD + 1}:${col}${HEAD + rows.length})`, result: Math.round(result * 100) / 100 }
+  }
+  tr.getCell(idx('Загальний бюджет')).value = sum('Загальний бюджет')
+  tr.getCell(idx('Витрачено')).value = sum('Витрачено')
+  tr.getCell(idx('Продано квитків')).value = sum('Продано квитків')
+  for (let c = 1; c <= last; c++) {
+    const cell = tr.getCell(c)
+    cell.font = font({ bold: true, color: BRAND.ink })
+    cell.border = { top: { style: 'medium', color: { argb: ARGB(BRAND.ink) } } }
+    cell.alignment = { vertical: 'middle', horizontal: c >= idx('Добовий бюджет') && c <= idx('Продано квитків') ? 'right' : 'left' }
+  }
+  tr.getCell(idx('Загальний бюджет')).numFmt = '"$"#,##0.00'
+  tr.getCell(idx('Витрачено')).numFmt = '"$"#,##0.00'
+  tr.getCell(idx('Продано квитків')).numFmt = '#,##0'
+
+  ws.autoFilter = { from: { row: HEAD, column: 1 }, to: { row: HEAD + Math.max(rows.length, 1), column: last } }
+  ws.pageSetup.printTitlesRow = `${HEAD}:${HEAD}`
+
+  // Другий аркуш — по містах
+  const byCity = new Map<string, Totals>()
+  for (const r of rows) {
+    const k = r.city || '—'
+    const cur = byCity.get(k) ?? { count: 0, active: 0, budget: 0, spent: 0, tickets: 0, ticketEvents: 0 }
+    cur.count++
+    if (r.status === 'в показе') cur.active++
+    cur.budget += budgetOf(r)?.amount ?? 0
+    cur.spent += r.spent_usd ?? 0
+    cur.tickets += r.tickets_sold ?? 0
+    byCity.set(k, cur)
+  }
+  const cs = wb.addWorksheet('По містах', { views: [{ state: 'frozen', ySplit: 4, showGridLines: false }] })
+  cs.columns = [{ width: 24 }, { width: 12 }, { width: 12 }, { width: 14 }, { width: 14 }, { width: 14 }, { width: 14 }]
+  cs.getCell(1, 1).value = 'Карабас'
+  cs.getCell(1, 1).font = font({ size: 22, bold: true, color: BRAND.accent })
+  cs.getCell(2, 1).value = 'Підсумки по містах · ' + (meta.filters.length ? meta.filters.join(' · ') : 'усі запуски')
+  cs.getCell(2, 1).font = font({ size: 10, color: BRAND.muted })
+  for (let c = 1; c <= 7; c++) cs.getCell(2, c).border = { bottom: { style: 'medium', color: { argb: ARGB(BRAND.accent) } } }
+  const ch = ['Місто', 'Запусків', 'У показі', 'Бюджет', 'Витрачено', 'Квитків', 'Реклама на квиток']
+  ch.forEach((h, i) => {
+    const cell = cs.getCell(4, i + 1)
+    cell.value = h
+    cell.font = font({ size: 9, bold: true, color: '#FFFFFF' })
+    cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: ARGB(BRAND.ink) } }
+    cell.alignment = { horizontal: i ? 'right' : 'left', vertical: 'middle' }
+  })
+  cs.getRow(4).height = 24
+  ;[...byCity.entries()].sort((a, b) => b[1].spent - a[1].spent).forEach(([city, v], i) => {
+    const row = cs.getRow(5 + i)
+    const vals = [city, v.count, v.active, v.budget, v.spent, v.tickets || null, v.tickets ? v.spent / v.tickets : null]
+    vals.forEach((x, j) => {
+      const cell = row.getCell(j + 1)
+      cell.value = x as string | number | null
+      cell.font = font({ bold: j === 0 })
+      cell.border = { bottom: hair }
+      cell.alignment = { horizontal: j ? 'right' : 'left' }
+      if (j === 3 || j === 4) cell.numFmt = '"$"#,##0'
+      if (j === 1 || j === 2 || j === 5) cell.numFmt = '#,##0'
+      if (j === 6) cell.numFmt = '"$"#,##0.00'
+    })
+  })
+
+  const buf = await wb.xlsx.writeBuffer()
+  saveBlob(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), file)
+}
+
+/* ───────────────────────────── PDF ───────────────────────────── */
+
+export async function exportPdf(rows: Launch[], meta: ExportMeta, file: string) {
+  const [pmMod, vfsMod] = await Promise.all([import('pdfmake/build/pdfmake'), import('pdfmake/build/vfs_fonts')])
+  type PM = typeof import('pdfmake/build/pdfmake')
+  const pdfMake = ((pmMod as unknown as { default?: PM }).default ?? pmMod) as PM
+  const vfs = (vfsMod as unknown as { default?: Record<string, string> }).default ?? (vfsMod as unknown as Record<string, string>)
+  pdfMake.addVirtualFileSystem(vfs)
+
+  const t = totals(rows)
+  const today = todayISO()
+  const W = 841.89 - 2 * 34 // A4 альбомна мінус поля
+
+  const kpi = (label: string, value: string, sub?: string) => ({
+    stack: [
+      { text: label.toUpperCase(), fontSize: 6.5, bold: true, color: BRAND.muted, characterSpacing: 0.9 },
+      { text: value, fontSize: 17, bold: true, color: BRAND.ink, margin: [0, 3, 0, 0] },
+      sub ? { text: sub, fontSize: 7.5, color: BRAND.muted, margin: [0, 1, 0, 0] } : { text: ' ', fontSize: 7.5 },
+    ],
+  })
+  const usedPct = t.budget ? Math.round((t.spent / t.budget) * 100) : null
+
+  const th = (text: string, alignment: 'left' | 'right' | 'center' = 'left') =>
+    ({ text: text.toUpperCase(), fontSize: 6.5, bold: true, color: BRAND.muted, characterSpacing: 0.6, alignment, margin: [0, 2, 0, 4] })
+
+  const body: unknown[][] = [[
+    th('№'), th('Подія'), th('Дата події'), th('Старт РК'), th('Тип РК'), th('Статус'),
+    th('Бюджет', 'right'), th('Витрачено', 'right'), th('Квитки', 'right'),
+  ]]
+  for (const r of rows) {
+    const past = !!r.event_date && r.event_date < today
+    const isToday = r.event_date === today
+    const color = past ? BRAND.muted : BRAND.text
+    const b = budgetOf(r)
+    const pct = b && r.spent_usd != null ? Math.round((r.spent_usd / b.amount) * 100) : null
+    const fill = isToday ? BRAND.today : undefined
+    const cell = (o: Record<string, unknown>) => ({ color, fillColor: fill, ...o })
+    const active = r.status === 'в показе'
+    body.push([
+      cell({ text: launchNo(r), fontSize: 7.5, color: BRAND.muted }),
+      cell({ stack: [
+        { text: r.event_name ?? '—', bold: !past, fontSize: 8.5 },
+        { text: [r.city, isToday ? 'сьогодні' : null].filter(Boolean).join(' · '), fontSize: 7, color: isToday ? BRAND.accent : BRAND.muted, margin: [0, 1, 0, 0] },
+      ] }),
+      cell({ text: fmtDate(r.event_date), fontSize: 8 }),
+      cell({ text: fmtDate(r.start_date), fontSize: 8 }),
+      cell({ text: r.campaign_type ?? '—', fontSize: 7.5 }),
+      cell({ text: [{ text: '● ', color: active ? BRAND.good : BRAND.hair }, statusLabel(r.status) || '—'], fontSize: 7.5 }),
+      cell({ stack: [
+        { text: r.total_budget ? fmtUsd(r.total_budget) : r.daily_budget ? `${fmtUsd(r.daily_budget)}/д` : '—', fontSize: 8 },
+        b?.derived ? { text: `≈ ${fmtUsd(Math.round(b.amount))}`, fontSize: 6.5, color: BRAND.muted } : null,
+      ].filter(Boolean), alignment: 'right' }),
+      cell({ stack: [
+        { text: r.spent_usd != null ? fmtUsd(r.spent_usd) : '—', fontSize: 8 },
+        pct != null ? { text: `${pct}% бюджету`, fontSize: 6.5, color: pct > 102 ? BRAND.accent : BRAND.muted } : null,
+      ].filter(Boolean), alignment: 'right' }),
+      cell({ text: r.tickets_sold != null ? fmtNum(r.tickets_sold) : '—', fontSize: 8, alignment: 'right', bold: r.tickets_sold != null && !past }),
+    ])
+  }
+  body.push([
+    { text: '' },
+    { text: `Разом · ${fmtNum(t.count)} запусків`, bold: true, fontSize: 8.5, color: BRAND.ink, colSpan: 5 }, {}, {}, {}, {},
+    { text: fmtUsd(Math.round(t.budget)), bold: true, fontSize: 8.5, alignment: 'right', color: BRAND.ink },
+    { text: fmtUsd(Math.round(t.spent)), bold: true, fontSize: 8.5, alignment: 'right', color: BRAND.ink },
+    { text: fmtNum(t.tickets), bold: true, fontSize: 8.5, alignment: 'right', color: BRAND.ink },
+  ])
+
+  const logo = {
+    width: 26,
+    stack: [
+      { canvas: [{ type: 'rect', x: 0, y: 0, w: 26, h: 26, r: 7, color: BRAND.accent }] },
+      { text: 'K', color: '#FFFFFF', bold: true, fontSize: 15, alignment: 'center', relativePosition: { x: 0, y: -21.5 }, width: 26 },
+    ],
+  }
+
+  const doc = {
+    pageSize: 'A4',
+    pageOrientation: 'landscape',
+    pageMargins: [34, 34, 34, 40],
+    info: { title: 'Карабас · Звіт по запусках РК', author: 'Карабас · Запуски РК', creator: 'Карабас · Запуски РК' },
+    defaultStyle: { font: 'Roboto', fontSize: 8.5, color: BRAND.text, lineHeight: 1.15 },
+    footer: (page: number, pages: number) => ({
+      margin: [34, 10, 34, 0],
+      columns: [
+        { text: [{ text: 'Карабас', bold: true, color: BRAND.accent }, { text: '  ·  Запуски РК  ·  karabas.com', color: BRAND.muted }], fontSize: 7 },
+        { text: `${page} / ${pages}`, alignment: 'right', fontSize: 7, color: BRAND.muted },
+      ],
+    }),
+    content: [
+      {
+        columns: [
+          logo,
+          { width: 'auto', margin: [9, 1, 0, 0], stack: [
+            { text: 'Карабас', fontSize: 15, bold: true, color: BRAND.ink, lineHeight: 1 },
+            { text: 'ЗАПУСКИ РК', fontSize: 6.5, bold: true, color: BRAND.muted, characterSpacing: 1.4, margin: [0, 2, 0, 0] },
+          ] },
+          { width: '*', alignment: 'right', stack: [
+            { text: 'Звіт по запусках реклами', fontSize: 13, bold: true, color: BRAND.ink },
+            { text: `Сформовано ${nowLabel()}`, fontSize: 7.5, color: BRAND.muted, margin: [0, 2, 0, 0] },
+          ] },
+        ],
+      },
+      { canvas: [{ type: 'line', x1: 0, y1: 0, x2: W, y2: 0, lineWidth: 1.2, lineColor: BRAND.accent }], margin: [0, 12, 0, 8] },
+      {
+        text: [
+          { text: meta.scope, bold: true, color: BRAND.ink },
+          { text: '   ' + (meta.filters.length ? meta.filters.join('  ·  ') : 'усі запуски'), color: BRAND.text },
+        ],
+        fontSize: 8.5,
+      },
+      {
+        text: [
+          meta.lastSpend ? `Витрати Meta на ${fmtDateTime(meta.lastSpend)}` : null,
+          meta.lastSales ? `продажі Karabas на ${fmtDateTime(meta.lastSales)}` : null,
+        ].filter(Boolean).join('   ·   ') || ' ',
+        fontSize: 7, color: BRAND.muted, margin: [0, 2, 0, 0],
+      },
+      {
+        margin: [0, 14, 0, 16],
+        table: {
+          widths: ['*', '*', '*', '*', '*'],
+          body: [[
+            kpi('Запусків', fmtNum(t.count)),
+            kpi('У показі', fmtNum(t.active)),
+            kpi('Витрачено', fmtUsd(Math.round(t.spent)), usedPct != null ? `${usedPct}% з ${fmtUsd(Math.round(t.budget))} бюджету` : undefined),
+            kpi('Продано квитків', fmtNum(t.tickets), t.ticketEvents ? `по ${fmtNum(t.ticketEvents)} подіях` : undefined),
+            kpi('Реклама на квиток', t.tickets ? fmtUsd(Math.round((rows.reduce((s, r) => s + (r.tickets_sold ? r.spent_usd ?? 0 : 0), 0) / t.tickets) * 100) / 100) : '—', 'по подіях з продажами'),
+          ]],
+        },
+        layout: {
+          hLineWidth: () => 0,
+          vLineWidth: (i: number, node: { table: { widths: unknown[] } }) => (i === 0 || i === node.table.widths.length ? 0 : 0.6),
+          vLineColor: () => BRAND.hair,
+          paddingLeft: (i: number) => (i === 0 ? 0 : 14),
+          paddingRight: () => 8,
+          paddingTop: () => 0,
+          paddingBottom: () => 0,
+        },
+      },
+      {
+        table: {
+          headerRows: 1,
+          dontBreakRows: true,
+          widths: [26, '*', 52, 46, 92, 58, 62, 66, 46],
+          body,
+        },
+        layout: {
+          hLineWidth: (i: number, node: { table: { body: unknown[] } }) => (i === 1 ? 0.9 : i === node.table.body.length - 1 ? 0.9 : i === 0 || i === node.table.body.length ? 0 : 0.4),
+          hLineColor: (i: number, node: { table: { body: unknown[] } }) => (i === 1 || i === node.table.body.length - 1 ? BRAND.ink : BRAND.hair),
+          vLineWidth: () => 0,
+          paddingLeft: (i: number) => (i === 0 ? 0 : 6),
+          paddingRight: (i: number, node: { table: { widths: unknown[] } }) => (i === node.table.widths.length - 1 ? 0 : 6),
+          paddingTop: () => 5,
+          paddingBottom: () => 5,
+        },
+      },
+      rows.length === 0 ? { text: 'За обраними фільтрами запусків немає.', color: BRAND.muted, margin: [0, 12, 0, 0] } : null,
+    ].filter(Boolean),
+  }
+
+  await pdfMake.createPdf(doc as unknown as Parameters<PM['createPdf']>[0]).download(file)
+}

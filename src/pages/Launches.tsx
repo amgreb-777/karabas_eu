@@ -12,6 +12,7 @@ import SpendReportDialog from '../components/SpendReport'
 import SyncReportDialog from '../components/SyncReport'
 import { cardHref, hasCard } from '../lib/launchCard'
 import { budgetOf, flight, InfoBar } from '../components/InfoBar'
+import ExportMenu, { type ExportFormat } from '../components/ExportMenu'
 
 type SortKey = 'row_no' | 'event_date' | 'start_date' | 'city' | 'event_name' | 'campaign_type' | 'daily_budget' | 'total_budget' | 'spent_usd' | 'tickets_sold' | 'status'
   | 'meta_status' | 'first_impression_date' | 'show_end'
@@ -77,6 +78,7 @@ export default function Launches({ rows: allRows, loading, canEdit, update, crea
   const [editing, setEditing] = useState<Launch | 'new' | null>(null)
   const [newSeed, setNewSeed] = useState<LaunchDraft | null>(null)
   const [toast, setToast] = useState<string | null>(null)
+  const [exporting, setExporting] = useState<ExportFormat | null>(null)
   const [showFilters, setShowFilters] = useState(false)
 
   // Відкрити запуск, обраний на дашборді, щойно він є в даних
@@ -375,6 +377,41 @@ export default function Launches({ rows: allRows, loading, canEdit, update, crea
   }
 
   const activeFilters = [status, type, city, month, startMonth, hasRep, flag, src].filter(Boolean).length + (period !== 'all' ? 1 : 0)
+
+  /** Активні фільтри людською мовою — для шапки експортованих файлів */
+  const filterLabels = () => [
+    q.trim() && `пошук «${q.trim()}»`,
+    src && (src === 'teatr' ? 'таблиця teatr.org' : 'основна таблиця'),
+    status && `статус: ${status === 'в показе' ? 'в показі' : status}`,
+    type && `тип РК: ${type}`,
+    city && `місто: ${city}`,
+    month && `подія: ${monthLabel(month, true).toLowerCase()}`,
+    startMonth && `запуск: ${monthLabel(startMonth, true).toLowerCase()}`,
+    hasRep && (hasRep === 'with' ? 'зі звітом' : 'без звіту'),
+    period !== 'all' && (period === 'upcoming' ? 'майбутні події' : 'минулі події'),
+    flag && (flag === 'not_launched' ? 'не запущено' : 'запущено, без звіту'),
+  ].filter(Boolean) as string[]
+
+  async function exportAs(fmt: ExportFormat) {
+    const file = `zapusky-karabas-${year}-${today}.${fmt}`
+    if (fmt === 'csv') {
+      download(file, toCsv(filtered))
+      logActivity('export.csv', null, { file, rows: filtered.length })
+      return
+    }
+    setExporting(fmt)
+    try {
+      const ex = await import('../lib/exporters')
+      const meta = { scope: `Таблиця ${LAUNCHES_YEAR}`, filters: filterLabels(), lastSpend: lastSync, lastSales }
+      if (fmt === 'xlsx') await ex.exportXlsx(filtered, meta, file)
+      else await ex.exportPdf(filtered, meta, file)
+      logActivity(fmt === 'xlsx' ? 'export.xlsx' : 'export.pdf', null, { file, rows: filtered.length })
+    } catch (e) {
+      setToast('Не вдалося сформувати файл: ' + (e instanceof Error ? e.message : String(e)))
+    } finally {
+      setExporting(null)
+    }
+  }
   const resetFilters = () => {
     setStatus(''); setType(''); setCity(''); setMonth(''); setStartMonth(''); setHasRep(''); setPeriod('all'); setFlag(''); setSrc(''); setQ('')
   }
@@ -397,13 +434,7 @@ export default function Launches({ rows: allRows, loading, canEdit, update, crea
             {!loading && lastSync && <span className="hide-sm"> · витрати з Meta: {fmtDateTime(lastSync)}</span>}</p>
         </div>
         <div className="head-actions">
-          <button className="btn" onClick={() => {
-            const file = `zapusky-karabas-${year}-${today}.csv`
-            download(file, toCsv(filtered))
-            logActivity('export.csv', null, { file, rows: filtered.length })
-          }} title="Експорт відфільтрованих рядків у CSV">
-            <Icon name="download" /><span className="hide-sm">CSV</span>
-          </button>
+          <ExportMenu count={filtered.length} busy={exporting} onPick={exportAs} />
           {canEdit && (
             <button
               className={'btn' + (sheetSync ? ' is-busy' : '')}
