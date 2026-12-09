@@ -51,6 +51,17 @@ function loadPrefs() {
   }
 }
 
+/** Сеанси події: «12:00, 15:00» → ['12:00', '15:00']. */
+const sessionTimes = (r: Launch) => (r.event_time ?? '').split(',').map(t => t.trim()).filter(t => /^\d{2}:\d{2}$/.test(t))
+const TIME_PERIODS: Record<string, string> = { day: 'денні (до 17:00)', evening: 'вечірні (від 17:00)', none: 'без часу' }
+function matchTime(r: Launch, f: string) {
+  const ts = sessionTimes(r)
+  if (f === 'none') return ts.length === 0
+  if (f === 'day') return ts.some(t => t < '17:00')
+  if (f === 'evening') return ts.some(t => t >= '17:00')
+  return ts.includes(f)
+}
+
 export default function Launches({ rows: allRows, loading, canEdit, update, create, remove, reports, reload, intent }: Props) {
   const rows = useMemo(() => allRows.filter(r => r.year === LAUNCHES_YEAR), [allRows])
   const [syncing, setSyncing] = useState(false)
@@ -69,6 +80,8 @@ export default function Launches({ rows: allRows, loading, canEdit, update, crea
   const [src, setSrc] = useState<'' | 'main' | 'teatr'>(intent?.openId || intent?.flag !== undefined ? '' : prefs.src ?? '')
   const [month, setMonth] = useState<string>('')
   const [startMonth, setStartMonth] = useState<string>('')
+  /** Час події: '' — будь-який, day / evening / none — період, «18:00» — точний час сеансу. */
+  const [etime, setEtime] = useState<string>('')
   const [hasRep, setHasRep] = useState<'' | 'with' | 'without'>('')
   const [period, setPeriod] = useState<Period>(intent?.period ?? (intent?.openId ? 'all' : prefs.period ?? 'all'))
   const [flag, setFlag] = useState<'' | 'not_launched' | 'not_reported'>(intent?.flag ?? '')
@@ -98,7 +111,7 @@ export default function Launches({ rows: allRows, loading, canEdit, update, crea
     } catch { /* ignore */ }
   }, [status, type, period, sort, pageSize, src])
 
-  useEffect(() => setPage(0), [q, status, type, city, month, startMonth, hasRep, period, flag, sort, pageSize, src])
+  useEffect(() => setPage(0), [q, status, type, city, month, startMonth, etime, hasRep, period, flag, sort, pageSize, src])
 
   useEffect(() => {
     if (!toast) return
@@ -118,13 +131,20 @@ export default function Launches({ rows: allRows, loading, canEdit, update, crea
   const cityOptions = useMemo(() => uniq(scopeRows.map(r => r.city)), [scopeRows])
   const months = useMemo(() => uniq(scopeRows.map(r => monthKey(r.event_date))), [scopeRows])
   const startMonths = useMemo(() => uniq(scopeRows.map(r => monthKey(r.start_date))), [scopeRows])
+  // точні часи сеансів із кількістю подій — для фільтра «Час події»
+  const timeOptions = useMemo(() => {
+    const m = new Map<string, number>()
+    for (const r of scopeRows) for (const t of sessionTimes(r)) m.set(t, (m.get(t) ?? 0) + 1)
+    return [...m.entries()].sort((a, b) => a[0].localeCompare(b[0]))
+  }, [scopeRows])
   useEffect(() => {
     if (loading) return
     if (type && !typeOptions.includes(type)) setType('')
     if (city && !cityOptions.includes(city)) setCity('')
     if (month && !months.includes(month)) setMonth('')
     if (startMonth && !startMonths.includes(startMonth)) setStartMonth('')
-  }, [loading, typeOptions, cityOptions, months, startMonths, type, city, month, startMonth])
+    if (/^\d/.test(etime) && !timeOptions.some(([t]) => t === etime)) setEtime('')
+  }, [loading, typeOptions, cityOptions, months, startMonths, timeOptions, type, city, month, startMonth, etime])
   const today = todayISO()
   /** Активний запуск — зелена смужка; подія сьогодні — жовтий фон; подія минула — затемнено. */
   const rowCls = (r: Launch) => [
@@ -141,6 +161,7 @@ export default function Launches({ rows: allRows, loading, canEdit, update, crea
       if (city && r.city !== city) return false
       if (month && monthKey(r.event_date) !== month) return false
       if (startMonth && monthKey(r.start_date) !== startMonth) return false
+      if (etime && !matchTime(r, etime)) return false
       if (hasRep && (reports.byLaunch.get(r.id)?.length ? 'with' : 'without') !== hasRep) return false
       if (period === 'upcoming' && !(r.event_date && r.event_date >= today)) return false
       if (period === 'past' && !(r.event_date && r.event_date < today)) return false
@@ -165,7 +186,7 @@ export default function Launches({ rows: allRows, loading, canEdit, update, crea
       return (av < bv ? -1 : 1) * dir
     })
     return out
-  }, [rows, q, status, type, city, month, startMonth, hasRep, reports.byLaunch, period, flag, sort, today, src])
+  }, [rows, q, status, type, city, month, startMonth, etime, hasRep, reports.byLaunch, period, flag, sort, today, src])
 
   const pages = Math.max(1, Math.ceil(filtered.length / pageSize))
   const visible = filtered.slice(page * pageSize, page * pageSize + pageSize)
@@ -378,7 +399,7 @@ export default function Launches({ rows: allRows, loading, canEdit, update, crea
       : <span className="muted">—</span>
   }
 
-  const activeFilters = [status, type, city, month, startMonth, hasRep, flag, src].filter(Boolean).length + (period !== 'all' ? 1 : 0)
+  const activeFilters = [status, type, city, month, startMonth, etime, hasRep, flag, src].filter(Boolean).length + (period !== 'all' ? 1 : 0)
 
   /** Активні фільтри людською мовою — для шапки експортованих файлів */
   const filterLabels = () => [
@@ -389,6 +410,7 @@ export default function Launches({ rows: allRows, loading, canEdit, update, crea
     city && `місто: ${city}`,
     month && `подія: ${monthLabel(month, true).toLowerCase()}`,
     startMonth && `запуск: ${monthLabel(startMonth, true).toLowerCase()}`,
+    etime && `час події: ${TIME_PERIODS[etime] ?? etime}`,
     hasRep && (hasRep === 'with' ? 'зі звітом' : 'без звіту'),
     period !== 'all' && (period === 'upcoming' ? 'майбутні події' : 'минулі події'),
     flag && (flag === 'not_launched' ? 'не запущено' : 'запущено, без звіту'),
@@ -415,7 +437,7 @@ export default function Launches({ rows: allRows, loading, canEdit, update, crea
     }
   }
   const resetFilters = () => {
-    setStatus(''); setType(''); setCity(''); setMonth(''); setStartMonth(''); setHasRep(''); setPeriod('all'); setFlag(''); setSrc(''); setQ('')
+    setStatus(''); setType(''); setCity(''); setMonth(''); setStartMonth(''); setEtime(''); setHasRep(''); setPeriod('all'); setFlag(''); setSrc(''); setQ('')
   }
 
   const Th = ({ k, children, className, tip }: { k: SortKey; children: React.ReactNode; className?: string; tip?: string }) => (
@@ -521,6 +543,17 @@ export default function Launches({ rows: allRows, loading, canEdit, update, crea
         <select value={startMonth} onChange={e => setStartMonth(e.target.value)} aria-label="Місяць запуску">
           <option value="">Усі місяці запуску</option>
           {startMonths.map(m => <option key={m} value={m}>Запуск: {monthLabel(m, true).toLowerCase()}</option>)}
+        </select>
+        <select value={etime} onChange={e => setEtime(e.target.value)} aria-label="Час події" title="Час початку події; для кількох сеансів у день достатньо збігу одного">
+          <option value="">Будь-який час події</option>
+          <optgroup label="Період">
+            {Object.entries(TIME_PERIODS).map(([k, v]) => <option key={k} value={k}>{v[0].toUpperCase() + v.slice(1)}</option>)}
+          </optgroup>
+          {timeOptions.length > 0 && (
+            <optgroup label="Точний час">
+              {timeOptions.map(([t, n]) => <option key={t} value={t}>{t} · {n}</option>)}
+            </optgroup>
+          )}
         </select>
         <select value={hasRep} onChange={e => setHasRep(e.target.value as typeof hasRep)} aria-label="Звіт">
           <option value="">Зі звітом і без</option>
