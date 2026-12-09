@@ -144,6 +144,7 @@ export const ACTIONS: Record<string, { label: string; group: ActionGroup; icon: 
   'spend.refresh': { label: 'Оновлення витрат з Meta', group: 'launches', icon: 'refresh' },
   'sheets.sync': { label: 'Синхронізація з таблицями', group: 'launches', icon: 'table' },
   'sales.sync': { label: 'Оновлення продажів квитків', group: 'launches', icon: 'refresh' },
+  'stats.refresh': { label: 'Оновлення графіків витрат по днях', group: 'launches', icon: 'refresh' },
   'event_time.sync': { label: 'Оновлення часу подій', group: 'launches', icon: 'refresh' },
   'adset.pause': { label: 'Вимкнення групи в Meta', group: 'launches', icon: 'refresh' },
   'adset.activate': { label: 'Увімкнення групи в Meta', group: 'launches', icon: 'refresh' },
@@ -253,6 +254,15 @@ export function describe(r: ActivityRow): string | null {
         d.status_updated ? `статусів ${d.status_updated}` : null,
         d.dates_updated ? `дат показів ${d.dates_updated}` : null,
         d.failed ? `не знайдено груп: ${d.failed}` : null,
+      ].filter(Boolean).join(', ')
+    case 'stats.refresh':
+      if (d.launches === undefined) return null
+      return [
+        d.mode === 'cron' ? 'щоденне оновлення о 9:00' : null,
+        `карток ${d.launches}`,
+        `днів ${Number(d.days ?? 0).toLocaleString('uk-UA')}`,
+        d.failed_adsets ? `помилок по групах ${d.failed_adsets}` : null,
+        d.skipped_adsets ? `не встигло ${d.skipped_adsets}` : null,
       ].filter(Boolean).join(', ')
     case 'sheets.sync': {
       const sh = (d.sheets ?? []) as SyncSheet[]

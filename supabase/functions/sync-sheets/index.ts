@@ -4,7 +4,10 @@
 // • в наявних запусках (події не старші за FILL_DAYS днів) заповнюються лише ПОРОЖНІ поля —
 //   правки, зроблені в застосунку, ніколи не перезаписуються.
 // Таблиці читаються як CSV-експорт, тож для кожної потрібен доступ «Усі, хто має посилання — читач».
-// Викликати можуть власник і редактори.
+// • з { "overwrite_from": "YYYY-MM-DD" } у запусках з датою старту РК від цієї дати (або, якщо старту немає, з подією від неї)
+//   поля таблиці перезаписуються значеннями з таблиці (таблиця — джерело правди); порожні клітинки нічого не стирають.
+//   Статуси, галочки «Запуск» / «Звіт», примітки й дані з Meta не чіпаються. { "dry_run": true } — лише показати зміни.
+// Викликати можуть власник і редактори, а також сервісний виклик із заголовком x-cron-token = app_settings.cron_token.
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts'
 import { createClient } from 'jsr:@supabase/supabase-js@2'
 
@@ -146,6 +149,16 @@ function teatrRow(r: string[]): L | null {
 // Поля, які дозаповнюємо в наявних запусках, якщо в базі вони порожні
 const FILL = ['campaign_type', 'task_date', 'start_date', 'event_date', 'event_name', 'city', 'event_url', 'adset_id',
   'daily_budget', 'total_budget', 'creative_link', 'brief', 'ad_text', 'headline'] as const
+// Поля, які перезаписуємо з таблиці в режимі overwrite_from
+const OVERWRITE = [...FILL, 'budget_note'] as const
+const NUMERIC = new Set(['daily_budget', 'total_budget'])
+/** Значення однакові? Числа порівнюємо як числа, текст — без пробілів по краях. */
+function same(f: string, a: unknown, b: unknown) {
+  if (a === null || a === undefined || a === '') return b === null || b === undefined || b === ''
+  if (b === null || b === undefined || b === '') return false
+  if (NUMERIC.has(f)) return Number(a) === Number(b)
+  return String(a).replace(/\r\n/g, '\n').trim() === String(b).replace(/\r\n/g, '\n').trim()
+}
 
 async function fetchSheet(s: Sheet): Promise<string[][]> {
   const res = await fetch(`https://docs.google.com/spreadsheets/d/${s.id}/export?format=csv&gid=${s.gid}`, {
@@ -167,15 +180,24 @@ Deno.serve(async req => {
   const admin = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, {
     auth: { persistSession: false, autoRefreshToken: false },
   })
-  const jwt = (req.headers.get('Authorization') ?? '').replace(/^Bearer\s+/i, '')
-  const { data: authData } = await admin.auth.getUser(jwt)
-  const caller = authData?.user
-  if (!caller) return json({ error: 'Потрібно увійти' }, 401)
-  const { data: me } = await admin.from('workspace_members').select('role, email').eq('user_id', caller.id).maybeSingle()
-  if (me?.role !== 'owner' && me?.role !== 'editor') return json({ error: 'Синхронізувати можуть власник і редактори' }, 403)
-
   const body = await req.json().catch(() => ({}))
+  const cronToken = req.headers.get('x-cron-token')
+  let caller: { id: string; email?: string } | null = null
+  let me: { role: string; email: string | null } | null = null
+  if (cronToken) {
+    const { data: t } = await admin.from('app_settings').select('value').eq('key', 'cron_token').maybeSingle()
+    if (!t?.value || t.value !== cronToken) return json({ error: 'Невірний токен' }, 401)
+  } else {
+    const jwt = (req.headers.get('Authorization') ?? '').replace(/^Bearer\s+/i, '')
+    const { data: authData } = await admin.auth.getUser(jwt)
+    caller = authData?.user ?? null
+    if (!caller) return json({ error: 'Потрібно увійти' }, 401)
+    const { data: m } = await admin.from('workspace_members').select('role, email').eq('user_id', caller.id).maybeSingle()
+    me = m
+    if (me?.role !== 'owner' && me?.role !== 'editor') return json({ error: 'Синхронізувати можуть власник і редактори' }, 403)
+  }
   const dry = body?.dry_run === true // перевірка без запису
+  const overwriteFrom = typeof body?.overwrite_from === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(body.overwrite_from) ? body.overwrite_from as string : null
 
   const today = new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Kyiv' })
   const fillFrom = new Date(Date.parse(today) - FILL_DAYS * DAY).toISOString().slice(0, 10)
@@ -184,7 +206,7 @@ Deno.serve(async req => {
   const existing: L[] = []
   for (let from = 0; ; from += 1000) {
     const { data, error } = await admin.from('launches')
-      .select('id, row_no, source, adset_id, event_url, event_date, ' + FILL.join(', '))
+      .select('id, row_no, source, adset_id, event_url, event_date, budget_note, ' + FILL.join(', '))
       .range(from, from + 999)
     if (error) return json({ error: error.message }, 500)
     existing.push(...(data as unknown as L[]))
@@ -203,6 +225,9 @@ Deno.serve(async req => {
   const sheets: Record<string, unknown>[] = []
   const added: { row_no: number; source: string; event_name: unknown; city: unknown; event_date: unknown }[] = []
   const filled: { id: number; row_no: number; source: string; event_name: unknown; city: unknown; fields: string[] }[] = []
+  type Diff = Record<string, { from: unknown; to: unknown }>
+  const overwritten: { id: number; row_no: number; source: string; event_name: unknown; city: unknown; event_date: unknown; changes: Diff }[] = []
+  const blankInSheet: { id: number; row_no: number; source: string; event_name: unknown; fields: string[] }[] = []
   const now = new Date().toISOString()
 
   for (const s of SHEETS) {
@@ -216,7 +241,7 @@ Deno.serve(async req => {
     const maxNo = Math.max(0, ...mine.keys())
     const toInsert: L[] = []
     let dupSkipped = 0
-    const fills: { id: number; patch: Record<string, unknown> }[] = []
+    const fills: { id: number; patch: Record<string, unknown>; over?: boolean }[] = []
 
     for (const r of rows) {
       const cur = mine.get(r.row_no)
@@ -229,6 +254,29 @@ Deno.serve(async req => {
         }
         toInsert.push(r)
         if (aid) adsets.add(aid)
+        continue
+      }
+      // Перезапис із таблиці: дата старту РК (з таблиці або бази) від overwriteFrom; без старту — дата події
+      const startKey = (r.start_date ?? cur.start_date ?? null) as string | null
+      const eventKey = (r.event_date ?? cur.event_date ?? null) as string | null
+      if (overwriteFrom && (startKey ? startKey >= overwriteFrom : (eventKey ?? '') >= overwriteFrom)) {
+        const patch: Record<string, unknown> = {}
+        const diff: Diff = {}
+        const blank: string[] = []
+        for (const f of OVERWRITE) {
+          if (r[f] === undefined) continue // поля немає в цій таблиці
+          if (r[f] === null) { if (!same(f, cur[f], null) && f !== 'headline' && f !== 'budget_note') blank.push(f); continue }
+          if (same(f, cur[f], r[f])) continue
+          if (f === 'adset_id' && adsets.has(r[f] as string)) continue // група вже в іншому запуску
+          patch[f] = r[f]
+          diff[f] = { from: cur[f] ?? null, to: r[f] }
+        }
+        if (patch.adset_id) { patch.is_launched = true; adsets.add(patch.adset_id as string) }
+        if (Object.keys(diff).length) {
+          fills.push({ id: cur.id as number, patch, over: true })
+          overwritten.push({ id: cur.id as number, row_no: cur.row_no, source: s.source, event_name: cur.event_name, city: cur.city, event_date: cur.event_date, changes: diff })
+        }
+        if (blank.length) blankInSheet.push({ id: cur.id as number, row_no: cur.row_no, source: s.source, event_name: cur.event_name, fields: blank })
         continue
       }
       if (!cur.event_date || (cur.event_date as string) < fillFrom) continue
@@ -246,7 +294,7 @@ Deno.serve(async req => {
     let insertError: string | null = null
     if (dry) {
       added.push(...toInsert.map(r => ({ row_no: r.row_no, source: s.source, event_name: r.event_name, city: r.city, event_date: r.event_date })))
-      for (const f of fills) {
+      for (const f of fills.filter(x => !x.over)) {
         const cur = existing.find(l => l.id === f.id)!
         filled.push({ id: f.id, row_no: cur.row_no, source: s.source, event_name: cur.event_name, city: cur.city, fields: Object.keys(f.patch) })
       }
@@ -256,9 +304,11 @@ Deno.serve(async req => {
       else added.push(...(data ?? []))
     }
     let fillCount = 0
+    let overCount = 0
     for (const f of dry ? [] : fills) {
       const { error } = await admin.from('launches').update({ ...f.patch, updated_at: now }).eq('id', f.id)
       if (error) { console.error('fill', f.id, error.message); continue }
+      if (f.over) { overCount++; continue }
       fillCount++
       const cur = existing.find(l => l.id === f.id)!
       filled.push({ id: f.id, row_no: cur.row_no, source: s.source, event_name: cur.event_name ?? f.patch.event_name, city: cur.city ?? f.patch.city, fields: Object.keys(f.patch).filter(k => k !== 'is_launched') })
@@ -266,18 +316,25 @@ Deno.serve(async req => {
     sheets.push({
       key: s.key, label: s.label, url: s.url, ok: !insertError, error: insertError,
       rows: rows.length, last_row: Math.max(0, ...rows.map(r => r.row_no)),
-      added: insertError ? 0 : toInsert.length, filled: dry ? fills.length : fillCount, duplicates: dupSkipped,
+      added: insertError ? 0 : toInsert.length, filled: dry ? fills.filter(x => !x.over).length : fillCount, duplicates: dupSkipped,
+      ...(overwriteFrom ? { overwritten: dry ? fills.filter(x => x.over).length : overCount } : {}),
     })
   }
 
-  const report = { dry_run: dry, sheets, added, filled, synced_at: now, ms: Date.now() - started }
+  const report = {
+    dry_run: dry, sheets, added, filled, synced_at: now, ms: Date.now() - started,
+    ...(overwriteFrom ? { overwrite_from: overwriteFrom, overwritten, overwritten_count: overwritten.length, blank_in_sheet: blankInSheet } : {}),
+  }
   console.log('sync-sheets', JSON.stringify({ ms: report.ms, sheets }))
   if (dry) return json(report)
   const { error: logErr } = await admin.from('activity_log').insert({
-    user_id: caller.id,
-    actor_email: me?.email ?? caller.email,
+    user_id: caller?.id ?? null,
+    actor_email: caller ? me?.email ?? caller.email : 'Сервісне оновлення',
     action: 'sheets.sync',
-    details: { ...report, added: added.slice(0, 200), filled: filled.slice(0, 200), added_count: added.length, filled_count: filled.length },
+    details: {
+      ...report, added: added.slice(0, 200), filled: filled.slice(0, 200), added_count: added.length, filled_count: filled.length,
+      ...(overwriteFrom ? { overwritten: overwritten.slice(0, 300), blank_in_sheet: blankInSheet.slice(0, 100) } : {}),
+    },
   })
   if (logErr) console.error('activity_log', logErr.message)
   return json(report)
