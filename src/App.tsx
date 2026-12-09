@@ -11,19 +11,23 @@ import LaunchCard from './pages/LaunchCard'
 import Team from './pages/Team'
 import Activity from './pages/Activity'
 import Dynamics from './pages/Dynamics'
+import Help from './pages/Help'
 import { logSessionStart } from './lib/activity'
 import SetPassword from './pages/SetPassword'
 import { Icon } from './components/Icon'
 import { THEME_LABEL, useTheme } from './lib/theme'
 
-type Tab = 'dashboard' | 'dynamics' | 'launches' | 'team' | 'activity'
+type Tab = 'dashboard' | 'dynamics' | 'launches' | 'team' | 'activity' | 'help'
 const TABS: { id: Tab; label: string; short?: string; icon: Parameters<typeof Icon>[0]['name'] }[] = [
   { id: 'dashboard', label: 'Дашборд', icon: 'chart' },
   { id: 'dynamics', label: 'Динаміка помісячно', short: 'Динаміка', icon: 'trend' },
   { id: 'launches', label: 'Запуски', icon: 'table' },
   { id: 'team', label: 'Команда', icon: 'users' },
   { id: 'activity', label: 'Журнал', icon: 'activity' },
+  { id: 'help', label: 'Довідка', icon: 'help' },
 ]
+/** На телефоні довідка відкривається кнопкою «?» у шапці, а не з нижнього меню */
+const DESKTOP_ONLY_TABS: Tab[] = ['help']
 /** Журнал дій бачить лише власник */
 const OWNER_TABS: Tab[] = ['activity']
 
@@ -143,6 +147,9 @@ export default function App() {
         <div className="user">
           <span className="user-email" title={email}>{email}</span>
           {role && <span className={'role-badge role-' + role}>{roleLabel(role)}</span>}
+          <button className={'btn ghost icon-only help-btn' + (current === 'help' ? ' active' : '')} title="Довідка та часті запитання" aria-label="Довідка та часті запитання" onClick={() => go('help')}>
+            <Icon name="help" />
+          </button>
           {themeBtn}
           <button className="btn ghost icon-only" title="Змінити пароль" aria-label="Змінити пароль" onClick={() => setChangingPw(true)}>
             <Icon name="key" />
@@ -188,6 +195,8 @@ export default function App() {
               <Launches {...data} reports={reports} intent={intent} canEdit={canEdit} />
             </div>
           </>
+        ) : current === 'help' ? (
+          <Help onGo={t => go(t)} />
         ) : current === 'activity' ? (
           <Activity myId={session.user.id} user={activityUser} onUserChange={setActivityUser} onOpenLaunch={id => go('launches', { openId: id })} />
         ) : (
@@ -198,7 +207,7 @@ export default function App() {
       {changingPw && <SetPassword onDone={() => setChangingPw(false)} onCancel={() => setChangingPw(false)} />}
 
       <nav className="bottom-nav" aria-label="Розділи">
-        {tabs.map(t => (
+        {tabs.filter(t => !DESKTOP_ONLY_TABS.includes(t.id)).map(t => (
           <button key={t.id} className={current === t.id ? 'active' : ''} onClick={() => go(t.id)}>
             <Icon name={t.icon} />
             <span>{t.short ?? t.label}</span>
