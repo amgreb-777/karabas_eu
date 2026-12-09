@@ -69,6 +69,8 @@ export interface SpendReport {
   /** Денна статистика встигла не для всіх груп — частину дат не оновлено */
   dates_incomplete?: boolean
   synced_at: string
+  /** cron — щоденне оновлення о 9:00, manual — кнопка «Оновити витрати» */
+  mode?: 'cron' | 'manual'
 }
 
 /** Підсумок по одній таблиці під час синхронізації. */
@@ -244,6 +246,7 @@ export function describe(r: ActivityRow): string | null {
     case 'spend.refresh':
       if (d.checked === undefined) return null
       return [
+        d.mode === 'cron' ? 'щоденне оновлення о 9:00' : null,
         `перевірено ${d.checked}`,
         `змінено ${d.updated ?? 0}`,
         d.delta ? `${d.delta > 0 ? '+' : '−'}${fmtUsd(Math.abs(d.delta))}` : null,
