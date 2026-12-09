@@ -1022,6 +1022,12 @@ a.no-link:hover { border-bottom-style: solid; }
 .ad-body { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .ad-head { display: flex; justify-content: space-between; gap: 10px; align-items: flex-start; flex-wrap: wrap; }
 .ad-head b { margin-right: 8px; }
+.ad-title { display: flex; align-items: center; gap: 4px 8px; flex-wrap: wrap; }
+.ad-title b { margin-right: 0; }
+.ad-toggle { height: 26px; padding: 0 9px; gap: 5px; font-size: 12.5px; }
+.ad-toggle.danger { border-color: color-mix(in srgb, var(--critical) 35%, var(--border)); }
+.ad-toggle-msg { flex-basis: 100%; }
+.ad-toggle-msg.err-text { color: var(--critical); }
 .ad-name { margin-top: 2px; overflow-wrap: anywhere; }
 .ad-links { display: flex; gap: 6px; flex-wrap: wrap; }
 .ad-links .btn { gap: 6px; text-decoration: none; }

@@ -361,7 +361,8 @@ export default function LaunchCard({ launch, loading, reports, canEdit, onBack, 
         <p className="muted small lc-note">«Квитків продано» = «Разом, шт» зі звіту (продано + у реалізації), сума по всіх сеансах події цього дня.</p>
       </section>
 
-      <AdsetAds data={card.ads} syncing={card.adsSyncing} error={card.adsErr} hasAdset={!!l.adset_id} onRefresh={card.refreshAds} />
+      <AdsetAds data={card.ads} syncing={card.adsSyncing} error={card.adsErr} hasAdset={!!l.adset_id} onRefresh={card.refreshAds}
+        onSetAdStatus={canEdit ? async (adId, status) => { const now = await card.setAdStatus(adId, status); onChanged?.(); return now } : undefined} />
 
       <div className="lc-grid">
         <section className="card lc-section">

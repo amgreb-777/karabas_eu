@@ -148,6 +148,8 @@ export const ACTIONS: Record<string, { label: string; group: ActionGroup; icon: 
   'event_time.sync': { label: 'Оновлення часу подій', group: 'launches', icon: 'refresh' },
   'adset.pause': { label: 'Вимкнення групи в Meta', group: 'launches', icon: 'refresh' },
   'adset.activate': { label: 'Увімкнення групи в Meta', group: 'launches', icon: 'refresh' },
+  'ad.pause': { label: 'Вимкнення оголошення в Meta', group: 'launches', icon: 'refresh' },
+  'ad.activate': { label: 'Увімкнення оголошення в Meta', group: 'launches', icon: 'refresh' },
   'report.upload': { label: 'Завантаження звіту', group: 'reports', icon: 'upload' },
   'report.delete': { label: 'Видалення звіту', group: 'reports', icon: 'trash' },
   'report.download': { label: 'Скачування звіту', group: 'reports', icon: 'download' },
@@ -298,6 +300,10 @@ export function describe(r: ActivityRow): string | null {
     case 'adset.pause':
     case 'adset.activate':
       return [d.adset_id ? `група ${d.adset_id}` : null, d.from || d.to ? `${d.from ?? '—'} → ${d.to ?? '—'}` : null].filter(Boolean).join(' · ') || null
+    case 'ad.pause':
+    case 'ad.activate':
+      return [d.ad_name ? `«${d.ad_name}»` : null, d.ad_id ? `оголошення ${d.ad_id}` : null, d.adset_id ? `група ${d.adset_id}` : null,
+        d.from || d.to ? `${d.from ?? '—'} → ${d.to ?? '—'}` : null].filter(Boolean).join(' · ') || null
     case 'member.create':
       return `${d.full_name ? d.full_name + ' · ' : ''}${d.email ?? ''} · ${roleName(d.role)}`
     case 'member.role':
