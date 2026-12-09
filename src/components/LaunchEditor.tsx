@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import type { Launch, LaunchDraft, LaunchReport } from '../types'
-import { adsManagerUrl, campaignName, daysUntil, fmtDate, launchNo, TEATR_SOURCE, todayISO } from '../lib/format'
+import { adsManagerUrl, campaignName, daysUntil, eventTimeSource, fmtDate, launchNo, TEATR_SOURCE, todayISO } from '../lib/format'
 import { Icon } from './Icon'
 import { REPORT_ACCEPT } from './ReportButton'
 import { downloadReport, openReport, uniqueLabel } from '../lib/useReports'
@@ -24,6 +24,8 @@ const EMPTY: LaunchDraft = {
   task_date: todayISO(),
   start_date: todayISO(),
   event_date: null,
+  event_time: '',
+  event_time_source: null,
   event_name: '',
   city: '',
   event_url: '',
@@ -47,6 +49,8 @@ const EMPTY: LaunchDraft = {
   spent_usd: null,
   meta_comment: '',
 }
+
+const SRC_SHORT: Record<string, string> = { sheet: 'з таблиці', site: 'з сайту', sales: 'зі звіту продажів', manual: 'вручну' }
 
 const EDITABLE = Object.keys(EMPTY) as (keyof LaunchDraft)[]
 
@@ -161,6 +165,10 @@ export default function LaunchEditor({ launch, seed, canEdit, suggestions, onClo
               <label className="field"><span>Тип РК</span><input list="dl-types" {...txt('campaign_type')} /></label>
               <label className="field"><span>Місто</span><input list="dl-cities" {...txt('city')} /></label>
               <label className="field"><span>Дата події {dleft !== null && dleft >= 0 && <em className="dleft">{dleft === 0 ? 'сьогодні' : `через ${dleft} дн`}</em>}</span><input {...date('event_date')} /></label>
+              <label className="field"><span>Час події {f.event_time_source && f.event_time && <em className="muted small" title={eventTimeSource(f.event_time_source)}>· {SRC_SHORT[f.event_time_source] ?? f.event_time_source}</em>}</span>
+                <input {...txt('event_time')} placeholder="19:00" inputMode="numeric" title="Час початку; кілька сеансів — через кому: 12:00, 15:00"
+                  onChange={e => setF(p => ({ ...p, event_time: e.target.value, event_time_source: e.target.value.trim() ? 'manual' : null }))} />
+              </label>
               <label className="field"><span>Статус</span>
                 <select {...txt('status')} disabled={ro}>
                   <option value="в показе">в показі</option>

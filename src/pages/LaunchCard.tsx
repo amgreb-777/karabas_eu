@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react'
 import type { Launch } from '../types'
 import type { ReportsApi } from '../lib/useReports'
 import { downloadReport, openReport, uniqueLabel } from '../lib/useReports'
-import { adsManagerUrl, daysUntil, fmtDate, fmtDateTime, fmtNum, fmtUsd, fmtUsdCents, launchNo, needsReport, TEATR_SOURCE } from '../lib/format'
+import { adsManagerUrl, daysUntil, eventTimeSource, fmtDate, fmtDateTime, fmtNum, fmtUsd, fmtUsdCents, launchNo, needsReport, TEATR_SOURCE } from '../lib/format'
 import { fillDays, useLaunchCard } from '../lib/launchCard'
 import { ColumnChart } from '../components/Charts'
 import { Icon } from '../components/Icon'
@@ -122,7 +122,7 @@ export default function LaunchCard({ launch, loading, reports, canEdit, onBack, 
     { label: 'Перший показ', date: firstDay, tone: 'good' },
     { label: 'Зупинка · план', date: planStop, note: planNote },
     { label: 'Зупинка · факт', date: factStop, note: factNote, tone: factStop ? 'done' : undefined },
-    { label: 'Дата події', date: l.event_date, tone: 'accent', note: until !== null ? (until > 0 ? `через ${days(until)}` : until === 0 ? 'сьогодні' : `${days(-until)} тому`) : undefined },
+    { label: l.event_time ? `Дата події · ${l.event_time}` : 'Дата події', date: l.event_date, tone: 'accent', note: until !== null ? (until > 0 ? `через ${days(until)}` : until === 0 ? 'сьогодні' : `${days(-until)} тому`) : undefined },
   ]
 
   return (
@@ -140,7 +140,7 @@ export default function LaunchCard({ launch, loading, reports, canEdit, onBack, 
         <p className="muted small">№{launchNo(l)} · {l.source === TEATR_SOURCE ? 'teatr.org' : 'Таблиця 2026'}{l.campaign_type ? ` · ${l.campaign_type}` : ''}</p>
         <h1>{l.event_name ?? 'Без назви'}</h1>
         <div className="lc-sub">
-          <span><Icon name="calendar" size={15} />{l.event_date ? `${weekday(l.event_date)}, ${fmtDate(l.event_date)}` : '—'}</span>
+          <span><Icon name="calendar" size={15} />{l.event_date ? `${weekday(l.event_date)}, ${fmtDate(l.event_date)}` : '—'}{l.event_time && <b className="etime-strong" title={`Час події ${eventTimeSource(l.event_time_source)}`}>{l.event_time}</b>}</span>
           {l.city && <span>{l.city}</span>}
           <span className={'pill ' + (l.status === 'в показе' ? 'pill-on' : 'pill-off')}>{l.status}</span>
           {st && <span className="muted small">Meta: {META_STATUS[st] ?? st.toLowerCase()}</span>}

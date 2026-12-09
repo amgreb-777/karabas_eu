@@ -1,5 +1,5 @@
 import { supabase } from '../supabase'
-import { fmtDate, fmtUsd, launchNo } from './format'
+import { eventTimeSource, fmtDate, fmtUsd, launchNo } from './format'
 
 /** Дії, які фіксує клієнт (решту пишуть тригери бази та edge-функції). */
 export type ClientAction = 'auth.login' | 'app.open' | 'password.change' | 'report.download' | 'report.view' | 'export.csv' | 'export.xlsx' | 'export.pdf'
@@ -142,6 +142,7 @@ export const ACTIONS: Record<string, { label: string; group: ActionGroup; icon: 
   'spend.refresh': { label: 'Оновлення витрат з Meta', group: 'launches', icon: 'refresh' },
   'sheets.sync': { label: 'Синхронізація з таблицями', group: 'launches', icon: 'table' },
   'sales.sync': { label: 'Оновлення продажів квитків', group: 'launches', icon: 'refresh' },
+  'event_time.sync': { label: 'Оновлення часу подій', group: 'launches', icon: 'refresh' },
   'adset.pause': { label: 'Вимкнення групи в Meta', group: 'launches', icon: 'refresh' },
   'adset.activate': { label: 'Увімкнення групи в Meta', group: 'launches', icon: 'refresh' },
   'report.upload': { label: 'Завантаження звіту', group: 'reports', icon: 'upload' },
@@ -177,6 +178,8 @@ export const FIELD_LABELS: Record<string, string> = {
   task_date: 'Задача на запуск',
   start_date: 'Старт РК',
   event_date: 'Дата події',
+  event_time: 'Час події',
+  event_time_source: 'Джерело часу події',
   event_name: 'Назва події',
   city: 'Місто',
   event_url: 'URL події',
@@ -208,6 +211,7 @@ export function fmtValue(field: string, v: unknown): string {
   if (v === null || v === undefined || v === '') return '—'
   if (typeof v === 'boolean') return v ? 'так' : 'ні'
   if (MONEY.has(field)) return fmtUsd(Number(v))
+  if (field === 'event_time_source') return eventTimeSource(String(v))
   if (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v)) return fmtDate(v)
   return String(v)
 }
@@ -264,6 +268,12 @@ export function describe(r: ActivityRow): string | null {
         d.report_total !== undefined ? `у звіті ${Number(d.report_total).toLocaleString('uk-UA')} шт` : null,
         d.unmatched_count ? `без запуску ${d.unmatched_count}` : null,
       ].filter(Boolean).join(', ')
+    case 'event_time.sync': {
+      if (d.found === undefined) return null
+      const bs = (d.by_source ?? {}) as Record<string, number>
+      const parts = [['sheet', 'з таблиці'], ['site', 'з сайту'], ['sales', 'зі звіту']].filter(([k]) => bs[k]).map(([k, t]) => `${t} ${bs[k]}`)
+      return [`знайдено ${d.found}`, `оновлено ${d.updated ?? 0}`, parts.length ? parts.join(', ') : null, d.missing ? `без часу ${d.missing}` : null].filter(Boolean).join(' · ')
+    }
     case 'adset.pause':
     case 'adset.activate':
       return [d.adset_id ? `група ${d.adset_id}` : null, d.from || d.to ? `${d.from ?? '—'} → ${d.to ?? '—'}` : null].filter(Boolean).join(' · ') || null

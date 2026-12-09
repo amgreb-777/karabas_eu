@@ -35,6 +35,10 @@ export interface Launch {
   tickets_sold: number | null
   tickets_detail: TicketsDetail | null
   tickets_synced_at: string | null
+  /** Час початку події «19:00» (кілька сеансів через кому). */
+  event_time: string | null
+  /** Звідки час: sheet — таблиця teatr.org, site — сторінка karabas.com, sales — звіт продажів, manual — вручну. */
+  event_time_source: 'sheet' | 'site' | 'sales' | 'manual' | null
   meta_comment: string | null
   source: string
   year: number
