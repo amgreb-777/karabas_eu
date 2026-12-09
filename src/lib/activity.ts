@@ -268,10 +268,12 @@ export function describe(r: ActivityRow): string | null {
       const sh = (d.sheets ?? []) as SyncSheet[]
       if (!sh.length) return null
       return [
+        d.mode === 'cron' ? 'щоденна синхронізація о 9:00' : null,
         `додано ${d.added_count ?? 0}`,
         `доповнено ${d.filled_count ?? 0}`,
+        d.overwrite_from ? `перезаписано з таблиць ${d.overwritten_count ?? 0} (старт РК від ${String(d.overwrite_from).split('-').reverse().join('.')})` : null,
         ...sh.filter(s => !s.ok).map(s => `${s.label}: ${s.error ?? 'помилка'}`),
-      ].join(', ')
+      ].filter(Boolean).join(', ')
     }
     case 'sales.sync':
       if (d.mode === 'launch') {

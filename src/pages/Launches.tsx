@@ -485,7 +485,7 @@ export default function Launches({ rows: allRows, loading, canEdit, update, crea
               disabled={sheetSync}
               onClick={syncSheets}
               aria-label="Синхронізувати з робочими таблицями"
-              title={'Підтягнути нові рядки з робочих Google-таблиць «Карабас target UKR» і «запуски teatr.org» та доповнити порожні поля наявних запусків.\nПравки, зроблені в застосунку, не перезаписуються.'}
+              title={'Підтягнути нові рядки з робочих Google-таблиць «Карабас target UKR» і «запуски teatr.org» та доповнити порожні поля наявних запусків.\nПравки, зроблені в застосунку, не перезаписуються. Автоматично — щодня о 9:00.'}
             >
               <Icon name="table" className={sheetSync ? 'pulse' : undefined} /><span className="hide-sm">{sheetSync ? 'Синхронізую…' : 'Синхронізувати з таблицями'}</span><span className="show-sm">Таблиці</span>
             </button>
