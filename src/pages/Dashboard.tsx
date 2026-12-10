@@ -81,6 +81,15 @@ export default function Dashboard({ rows: rawRows, loading, onOpenLaunches }: { 
 
   const base = useMemo(() => rows.filter(r => (!type || r.campaign_type === type) && (!city || r.city === city)), [rows, type, city])
   const scoped = useMemo(() => base.filter(r => !month || monthKey(r.start_date) === month), [base, month])
+  // Варіанти у списках — лише ті, що існують з урахуванням інших фільтрів, з кількістю запусків
+  const count = (list: (string | null)[], selected: string) => {
+    const m = new Map<string, number>()
+    for (const v of list) if (v) m.set(v, (m.get(v) ?? 0) + 1)
+    if (selected && !m.has(selected)) m.set(selected, 0)
+    return [...m.entries()].sort((a, b) => a[0].localeCompare(b[0], 'uk'))
+  }
+  const monthOpts = useMemo(() => count(base.map(r => monthKey(r.start_date)), month), [base, month])
+  const typeOpts = useMemo(() => count(rows.filter(r => (!city || r.city === city) && (!month || monthKey(r.start_date) === month)).map(r => r.campaign_type), type), [rows, city, month, type])
 
   const today = todayISO()
   const acc = useAccountSpend()
@@ -260,14 +269,14 @@ export default function Dashboard({ rows: rawRows, loading, onOpenLaunches }: { 
           <Icon name="calendar" size={16} />
           <select value={month} onChange={e => setMonth(e.target.value)} aria-label="Місяць запуску">
             <option value="">Усі місяці запуску</option>
-            {months.map(m => <option key={m} value={m}>Запуск: {monthLabel(m, true).toLowerCase()}</option>)}
+            {monthOpts.map(([m, n]) => <option key={m} value={m}>Запуск: {monthLabel(m, true).toLowerCase()} · {n}</option>)}
           </select>
         </label>
         <label className="select-wrap">
           <Icon name="filter" size={16} />
           <select value={type} onChange={e => setType(e.target.value)} aria-label="Тип РК">
             <option value="">Усі типи РК</option>
-            {types.map(t => <option key={t} value={t}>{t}</option>)}
+            {typeOpts.map(([t, n]) => <option key={t} value={t}>{t} · {n}</option>)}
           </select>
         </label>
         <label className="select-wrap">

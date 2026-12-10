@@ -145,46 +145,18 @@ export default function Launches({ rows: allRows, loading, canEdit, update, crea
   const types = useMemo(() => uniq(rows.map(r => r.campaign_type)), [rows])
   const cities = useMemo(() => uniq(rows.map(r => r.city)), [rows])
   const events = useMemo(() => uniq(rows.map(r => r.event_name)), [rows])
-  // Варіанти у фільтрах — лише з вибраного року і таблиці (основна / teatr.org)
-  const scopeRows = useMemo(
-    () => rows.filter(r => !src || (r.source === TEATR_SOURCE) === (src === 'teatr')),
-    [rows, src],
-  )
-  const typeOptions = useMemo(() => uniq(scopeRows.map(r => r.campaign_type)), [scopeRows])
-  const cityOptions = useMemo(() => uniq(scopeRows.map(r => r.city)), [scopeRows])
-  const months = useMemo(() => uniq(scopeRows.map(r => monthKey(r.event_date))), [scopeRows])
-  const startMonths = useMemo(() => uniq(scopeRows.map(r => monthKey(r.start_date))), [scopeRows])
-  // точні часи сеансів із кількістю подій — для фільтра «Час події»
-  const timeOptions = useMemo(() => {
-    const m = new Map<string, number>()
-    for (const r of scopeRows) for (const t of sessionTimes(r)) m.set(t, (m.get(t) ?? 0) + 1)
-    return [...m.entries()].sort((a, b) => a[0].localeCompare(b[0]))
-  }, [scopeRows])
-  useEffect(() => {
-    if (loading) return
-    if (type && !typeOptions.includes(type)) setType('')
-    if (city && !cityOptions.includes(city)) setCity('')
-    if (month && !months.includes(month)) setMonth('')
-    if (startMonth && !startMonths.includes(startMonth)) setStartMonth('')
-    if (/^\d/.test(etime) && !timeOptions.some(([t]) => t === etime)) setEtime('')
-  }, [loading, typeOptions, cityOptions, months, startMonths, timeOptions, type, city, month, startMonth, etime])
   const today = todayISO()
-  /** Активний запуск — зелена смужка; подія сьогодні — жовтий фон; подія минула — затемнено. */
-  const rowCls = (r: Launch) => [
-    r.status === 'в показе' && 'is-active',
-    r.event_date === today ? 'is-today' : r.event_date && r.event_date < today ? 'is-past' : '',
-  ].filter(Boolean).join(' ')
-
-  const filtered = useMemo(() => {
+  /** Чи проходить рядок усі фільтри; skip — фільтр, який не враховувати (для варіантів цього ж фільтра). */
+  const passes = useMemo(() => {
     const terms = parseTerms(q)
-    const out = rows.filter(r => {
+    return (r: Launch, skip?: Facet) => {
       if (status && r.status !== status) return false
       if (src && (r.source === TEATR_SOURCE) !== (src === 'teatr')) return false
-      if (type && r.campaign_type !== type) return false
-      if (city && r.city !== city) return false
-      if (month && monthKey(r.event_date) !== month) return false
-      if (startMonth && monthKey(r.start_date) !== startMonth) return false
-      if (etime && !matchTime(r, etime)) return false
+      if (skip !== 'type' && type && r.campaign_type !== type) return false
+      if (skip !== 'city' && city && r.city !== city) return false
+      if (skip !== 'month' && month && monthKey(r.event_date) !== month) return false
+      if (skip !== 'startMonth' && startMonth && monthKey(r.start_date) !== startMonth) return false
+      if (skip !== 'etime' && etime && !matchTime(r, etime)) return false
       if (hasRep && (reports.byLaunch.get(r.id)?.length ? 'with' : 'without') !== hasRep) return false
       if (period === 'upcoming' && !(r.event_date && r.event_date >= today)) return false
       if (period === 'past' && !(r.event_date && r.event_date < today)) return false
@@ -197,7 +169,41 @@ export default function Launches({ rows: allRows, loading, canEdit, update, crea
         if (!terms.every(t => termMatches(t, hay, r.event_url, r.event_date))) return false
       }
       return true
-    })
+    }
+  }, [q, status, src, type, city, month, startMonth, etime, hasRep, reports.byLaunch, period, flag, today])
+  // Варіанти кожного фільтра — лише ті, що існують серед запусків, які проходять УСІ ІНШІ фільтри
+  // («Майбутні» → у «Місяць запуску» лише місяці, коли запускали ще не минулі події). Поруч — кількість запусків.
+  const facets = useMemo(() => {
+    const c: Record<Facet, Map<string, number>> = { type: new Map(), city: new Map(), month: new Map(), startMonth: new Map(), etime: new Map() }
+    const add = (k: Facet, v: string | null) => { if (v) c[k].set(v, (c[k].get(v) ?? 0) + 1) }
+    for (const r of rows) {
+      if (passes(r, 'type')) add('type', r.campaign_type)
+      if (passes(r, 'city')) add('city', r.city)
+      if (passes(r, 'month')) add('month', monthKey(r.event_date))
+      if (passes(r, 'startMonth')) add('startMonth', monthKey(r.start_date))
+      if (passes(r, 'etime')) for (const t of sessionTimes(r)) add('etime', t)
+    }
+    return c
+  }, [rows, passes])
+  /** Варіанти фільтра з кількістю; вибране значення лишається у списку (з 0), щоб його було видно й можна було зняти. */
+  const optionsOf = (k: Facet, selected: string): [string, number][] => {
+    const m = new Map(facets[k])
+    if (selected && !m.has(selected) && (k !== 'etime' || /^\d/.test(selected))) m.set(selected, 0)
+    return [...m.entries()].sort((a, b) => a[0].localeCompare(b[0], 'uk'))
+  }
+  const typeOptions = optionsOf('type', type)
+  const cityOptions = optionsOf('city', city)
+  const months = optionsOf('month', month)
+  const startMonths = optionsOf('startMonth', startMonth)
+  const timeOptions = optionsOf('etime', etime)
+  /** Активний запуск — зелена смужка; подія сьогодні — жовтий фон; подія минула — затемнено. */
+  const rowCls = (r: Launch) => [
+    r.status === 'в показе' && 'is-active',
+    r.event_date === today ? 'is-today' : r.event_date && r.event_date < today ? 'is-past' : '',
+  ].filter(Boolean).join(' ')
+
+  const filtered = useMemo(() => {
+    const out = rows.filter(r => passes(r))
     const { key, dir } = sort
     // Похідні значення для сортування: коротка мітка Meta і дата кінця показів (план або факт)
     // Дата події сортується разом із часом першого сеансу; час — лише за годиною, а однакові — за датою
@@ -222,7 +228,7 @@ export default function Launches({ rows: allRows, loading, canEdit, update, crea
       return (av < bv ? -1 : 1) * dir
     })
     return out
-  }, [rows, q, status, type, city, month, startMonth, etime, hasRep, reports.byLaunch, period, flag, sort, today, src])
+  }, [rows, passes, sort])
 
   const pages = Math.max(1, Math.ceil(filtered.length / pageSize))
   const visible = filtered.slice(page * pageSize, page * pageSize + pageSize)
@@ -571,15 +577,15 @@ export default function Launches({ rows: allRows, loading, canEdit, update, crea
         </select>
         <select value={type} onChange={e => setType(e.target.value)} aria-label="Тип РК">
           <option value="">Усі типи РК</option>
-          {typeOptions.map(t => <option key={t}>{t}</option>)}
+          {typeOptions.map(([t, n]) => <option key={t} value={t}>{t} · {n}</option>)}
         </select>
         <select value={city} onChange={e => setCity(e.target.value)} aria-label="Місто">
           <option value="">Усі міста</option>
-          {cityOptions.map(t => <option key={t}>{t}</option>)}
+          {cityOptions.map(([t, n]) => <option key={t} value={t}>{t} · {n}</option>)}
         </select>
         <select value={month} onChange={e => setMonth(e.target.value)} aria-label="Місяць події">
           <option value="">Усі місяці події</option>
-          {months.map(m => <option key={m} value={m}>Подія: {monthLabel(m, true).toLowerCase()}</option>)}
+          {months.map(([m, n]) => <option key={m} value={m}>Подія: {monthLabel(m, true).toLowerCase()} · {n}</option>)}
         </select>
         <select className="sort-sm" value={`${sort.key}:${sort.dir}`} onChange={e => { const [k, d] = e.target.value.split(':'); setSort({ key: k as SortKey, dir: Number(d) as 1 | -1 }) }} aria-label="Сортування">
           {!SORT_SM.some(o => o[0] === `${sort.key}:${sort.dir}`) && <option value={`${sort.key}:${sort.dir}`}>Сортування: з таблиці</option>}
@@ -587,7 +593,7 @@ export default function Launches({ rows: allRows, loading, canEdit, update, crea
         </select>
         <select value={startMonth} onChange={e => setStartMonth(e.target.value)} aria-label="Місяць запуску">
           <option value="">Усі місяці запуску</option>
-          {startMonths.map(m => <option key={m} value={m}>Запуск: {monthLabel(m, true).toLowerCase()}</option>)}
+          {startMonths.map(([m, n]) => <option key={m} value={m}>Запуск: {monthLabel(m, true).toLowerCase()} · {n}</option>)}
         </select>
         <select value={etime} onChange={e => setEtime(e.target.value)} aria-label="Час події" title="Час початку події; для кількох сеансів у день достатньо збігу одного">
           <option value="">Будь-який час</option>
@@ -886,6 +892,8 @@ function StatusPill({ status, onClick, disabled }: { status: string; onClick: ()
     </button>
   )
 }
+
+type Facet = 'type' | 'city' | 'month' | 'startMonth' | 'etime'
 
 function uniq(arr: (string | null)[]) {
   return [...new Set(arr.filter(Boolean) as string[])].sort((a, b) => a.localeCompare(b, 'uk'))

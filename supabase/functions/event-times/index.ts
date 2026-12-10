@@ -2,6 +2,7 @@
 //  • teatr.org — графа «Час події» (H) таблиці «запуски teatr.org», час у назві, інакше — сторінка події на karabas.com;
 //  • основна таблиця — сторінка події на karabas.com (заголовок «… 2026-12-18 19:00 (…)», schema.org з поправкою),
 //    запасний варіант — час сеансів зі звіту продажів (tickets_detail.sessions).
+//    Сторінка події — це рекламований сеанс: її час НЕ доповнюється іншими сеансами дня зі звіту продажів.
 // Пише launches.event_time («19:00» або «15:30, 18:00») і event_time_source. Викликати можуть власник і редактори.
 // Тіло: {} | { "dry_run": true } | { "all": true } — перезаписати й уже заповнений час (крім ручного).
 // Щодня о 9:01 за Києвом (після синхронізації з таблицями) pg_cron викликає функцію з x-cron-token і { "cron": true }.
@@ -171,13 +172,11 @@ Deno.serve(async req => {
       const p = timesFromPage(page, r.event_date)
       how[p.how] = (how[p.how] ?? 0) + 1
       if (p.time) {
-        // Звірка зі звітом продажів: у заголовку сторінки лише один сеанс, тож якщо у звіті їх більше
-        // і час зі сторінки серед них — беремо всі сеанси дня
+        // Сторінка karabas.com — це рекламований сеанс: беремо лише її час, НЕ додаємо інші сеанси дня зі звіту продажів
+        // (за цим часом sync-sales рахує квитки лише рекламованого сеансу). Звірка — тільки для звіту.
         const sales = [...new Set((r.tickets_detail?.sessions ?? []).filter(x => x.date === r.event_date && x.time).map(x => x.time as string))].sort()
-        const site = p.time.split(', ')
-        const merged = sales.length > site.length && site.every(t => sales.includes(t)) ? sales.join(', ') : p.time
-        if (sales.length) { if (sales.join(', ') === merged) check.same++; else { check.diff++; if (check.examples.length < 15) check.examples.push({ no, site: p.time, sales: sales.join(', ') }) } }
-        patches.set(r.id, { event_time: merged, event_time_source: 'site' })
+        if (sales.length) { if (sales.join(', ') === p.time) check.same++; else { check.diff++; if (check.examples.length < 15) check.examples.push({ no, site: p.time, sales: sales.join(', ') }) } }
+        patches.set(r.id, { event_time: p.time, event_time_source: 'site' })
         continue
       }
       if (dry) misses.unshift({ id: r.id, no, url: r.event_url, date: r.event_date, ...snippet(page, r.event_date) })
