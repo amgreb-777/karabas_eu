@@ -70,7 +70,43 @@ function Rows({ label, items, render }: { label: string; items: string[]; render
   )
 }
 
-function AdCard({ ad, n }: { ad: AdItem; n: number }) {
+type SetAdStatus = (adId: string, status: 'PAUSED' | 'ACTIVE') => Promise<string | null>
+
+/** Кнопка біля статусу: вимкнути / увімкнути оголошення в Meta (за налаштованим статусом оголошення). */
+function AdToggle({ ad, n, onSet }: { ad: AdItem; n: number; onSet: SetAdStatus }) {
+  const [busy, setBusy] = useState(false)
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null)
+  const target: 'PAUSED' | 'ACTIVE' | null = ad.status === 'ACTIVE' ? 'PAUSED' : ad.status === 'PAUSED' ? 'ACTIVE' : null
+  if (!target) return null
+  const run = async () => {
+    const ask = target === 'PAUSED'
+      ? `Вимкнути оголошення ${n}${ad.name ? ` «${ad.name}»` : ''} у Meta? Воно перестане показуватися.`
+      : `Увімкнути оголошення ${n}${ad.name ? ` «${ad.name}»` : ''} у Meta? Воно знову почне показуватися, якщо група й кампанія активні.`
+    if (!confirm(ask)) return
+    setBusy(true)
+    setMsg(null)
+    try {
+      const now = await onSet(ad.id, target)
+      setMsg({ ok: true, text: `${target === 'PAUSED' ? 'Вимкнено' : 'Увімкнено'} · Meta: ${(now && AD_STATUS[now]?.[0]) ?? now?.toLowerCase() ?? '—'}` })
+    } catch (e) {
+      setMsg({ ok: false, text: `Не вдалося: ${(e as Error).message}` })
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <>
+      <button type="button" className={'btn small ad-toggle' + (target === 'PAUSED' ? ' danger' : '')} onClick={run} disabled={busy}
+        title={target === 'PAUSED' ? 'Зупинити покази цього оголошення в рекламному кабінеті Meta' : 'Відновити покази цього оголошення в рекламному кабінеті Meta'}>
+        <Icon name={busy ? 'refresh' : target === 'PAUSED' ? 'pause' : 'play'} size={13} className={busy ? 'spin' : undefined} />
+        {busy ? (target === 'PAUSED' ? 'Вимикаю…' : 'Вмикаю…') : target === 'PAUSED' ? 'Вимкнути' : 'Увімкнути'}
+      </button>
+      {msg && <span className={'small ad-toggle-msg' + (msg.ok ? ' muted' : ' err-text')} role="status">{msg.text}</span>}
+    </>
+  )
+}
+
+function AdCard({ ad, n, onSetStatus }: { ad: AdItem; n: number; onSetStatus?: SetAdStatus }) {
   const c = ad.creative
   const s = ad.stats
   const ctr = s && s.impressions ? (s.link_clicks / s.impressions) * 100 : null
@@ -81,7 +117,10 @@ function AdCard({ ad, n }: { ad: AdItem; n: number }) {
       <div className="ad-body">
         <div className="ad-head">
           <div>
-            <b>Оголошення {n}</b>{statusChip(ad.effective_status)}
+            <div className="ad-title">
+              <b>Оголошення {n}</b>{statusChip(ad.effective_status)}
+              {onSetStatus && <AdToggle ad={ad} n={n} onSet={onSetStatus} />}
+            </div>
             <div className="muted small ad-name" title={ad.name ?? ''}>{ad.name}</div>
           </div>
           <div className="ad-links">
@@ -134,12 +173,14 @@ function AdCard({ ad, n }: { ad: AdItem; n: number }) {
 }
 
 /** Розділ картки: налаштування групи оголошень і кожне оголошення з крео. */
-export default function AdsetAds({ data, syncing, error, hasAdset, onRefresh }: {
+export default function AdsetAds({ data, syncing, error, hasAdset, onRefresh, onSetAdStatus }: {
   data: LaunchAds | null
   syncing: boolean
   error: string | null
   hasAdset: boolean
   onRefresh: () => void
+  /** Лише для власника й редакторів: вимкнути / увімкнути оголошення в Meta */
+  onSetAdStatus?: SetAdStatus
 }) {
   const ads = data?.ads ?? []
   const live = ads.filter(a => a.effective_status === 'ACTIVE').length
@@ -174,7 +215,7 @@ export default function AdsetAds({ data, syncing, error, hasAdset, onRefresh }: 
       )}
 
       {ads.length > 0
-        ? <div className="ad-list">{ads.map((a, k) => <AdCard key={a.id} ad={a} n={k + 1} />)}</div>
+        ? <div className="ad-list">{ads.map((a, k) => <AdCard key={a.id} ad={a} n={k + 1} onSetStatus={onSetAdStatus} />)}</div>
         : !syncing && data && !data.error && <p className="muted">У групі немає оголошень.</p>}
     </section>
   )

@@ -168,6 +168,14 @@ export function useLaunchCard(launch: Launch | undefined) {
     return (res?.adset_status as string | null) ?? null
   }, [id, loadStats])
 
+  /** Вимкнути (PAUSED) або увімкнути (ACTIVE) одне оголошення групи в Meta; кеш оголошень оновлює сервер. */
+  const setAdStatus = useCallback(async (adId: string, status: 'PAUSED' | 'ACTIVE') => {
+    if (!id) return null
+    const res = await invoke('adset-status', { launch_id: id, ad_id: adId, status })
+    await loadAds()
+    return (res?.effective_status as string | null) ?? null
+  }, [id, loadAds])
+
   // Продаж квитків: знімки по днях (launch_ticket_snapshots) + оновлення однієї події зі звіту продажів
   const [snapshots, setSnapshots] = useState<TicketSnapshot[]>([])
   const [salesSyncing, setSalesSyncing] = useState(false)
@@ -214,7 +222,7 @@ export function useLaunchCard(launch: Launch | undefined) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id])
 
-  return { stats, daily, loaded, syncing, statsErr, refreshStats, setAdsetStatus, ads, adsSyncing, adsErr, refreshAds, snapshots, salesSyncing, salesErr, refreshSales }
+  return { stats, daily, loaded, syncing, statsErr, refreshStats, setAdsetStatus, setAdStatus, ads, adsSyncing, adsErr, refreshAds, snapshots, salesSyncing, salesErr, refreshSales }
 }
 
 /** Рядки без показів на краях (Meta інколи повертає нулі після зупинки) відкидаємо. */

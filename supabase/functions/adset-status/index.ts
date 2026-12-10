@@ -1,5 +1,7 @@
 // Вимкнення / увімкнення групи оголошень запуску в Meta Ads.
 // Тіло запиту: { "launch_id": 123, "status": "PAUSED" | "ACTIVE" } — змінити статус групи;
+//              { "launch_id": 123, "ad_id": "…", "status": "PAUSED" | "ACTIVE" } — змінити статус одного оголошення групи
+//                (оголошення має належати групі запуску; кеш launch_ads оновлюється);
 //              { "check": true } — лише перевірити, чи має токен право на зміни (ads_management), нічого не змінюючи.
 // Змінювати можуть власник і редактори. Токен Meta — у секреті META_ACCESS_TOKEN (потрібне право ads_management).
 // Після зміни оновлює launch_stats.adset_status і launches.meta_status, пише дію в журнал.
@@ -16,6 +18,7 @@ const json = (body: unknown, status = 200) =>
 
 const GRAPH = `https://graph.facebook.com/${Deno.env.get('META_API_VERSION') ?? 'v26.0'}`
 const ADSET_ID = /^\d{13,18}$/
+const AD_ID = /^\d{6,25}$/
 
 class MetaError extends Error {}
 
@@ -74,7 +77,7 @@ Deno.serve(async req => {
     }
   }
 
-  if (me.role !== 'owner' && me.role !== 'editor') return json({ error: 'Вимикати групи можуть власник і редактори' }, 403)
+  if (me.role !== 'owner' && me.role !== 'editor') return json({ error: 'Вимикати рекламу можуть власник і редактори' }, 403)
   const { launch_id, status } = body
   if (!Number.isInteger(launch_id)) return json({ error: 'Потрібен launch_id' }, 400)
   if (status !== 'PAUSED' && status !== 'ACTIVE') return json({ error: 'status має бути PAUSED або ACTIVE' }, 400)
@@ -84,6 +87,45 @@ Deno.serve(async req => {
   if (!launch) return json({ error: 'Запуск не знайдено' }, 404)
   const adset = (launch.adset_id ?? '').trim()
   if (!ADSET_ID.test(adset)) return json({ ok: false, error: adset ? 'Невідомий формат ID групи' : 'У запуску немає ID групи' })
+  const launchInfo = { id: launch.id, row_no: launch.row_no, source: launch.source, event_name: launch.event_name, city: launch.city, event_date: launch.event_date }
+
+  // Одне оголошення групи
+  if (body.ad_id !== undefined) {
+    const adId = String(body.ad_id).trim()
+    if (!AD_ID.test(adId)) return json({ error: 'Некоректний ID оголошення' }, 400)
+    const q = new URLSearchParams({ fields: 'name,adset_id,effective_status,status', access_token: token })
+    try {
+      const before = await graph(`${GRAPH}/${adId}?${q}`)
+      if (String(before.adset_id ?? '') !== adset) return json({ ok: false, error: 'Оголошення не належить групі цього запуску' })
+      if (before.status !== status) {
+        await graph(`${GRAPH}/${adId}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: new URLSearchParams({ status, access_token: token }),
+        })
+      }
+      const after = await graph(`${GRAPH}/${adId}?${q}`)
+      // Оновлюємо кеш оголошень картки, щоб не чекати повного перезавантаження з Meta
+      const { data: cache } = await admin.from('launch_ads').select('ads').eq('launch_id', launch_id).maybeSingle()
+      if (Array.isArray(cache?.ads)) {
+        const ads = cache.ads.map((a: Record<string, unknown>) =>
+          String(a.id) === adId ? { ...a, status: after.status ?? a.status, effective_status: after.effective_status ?? a.effective_status } : a)
+        const { error } = await admin.from('launch_ads').update({ ads }).eq('launch_id', launch_id)
+        if (error) console.error('launch_ads', error.message)
+      }
+      const { error: logErr } = await admin.from('activity_log').insert({
+        user_id: caller.id,
+        actor_email: me.email ?? caller.email,
+        action: status === 'PAUSED' ? 'ad.pause' : 'ad.activate',
+        details: { launch: launchInfo, adset_id: adset, ad_id: adId, ad_name: after.name ?? before.name ?? null, from: before.effective_status ?? null, to: after.effective_status ?? null },
+      })
+      if (logErr) console.error('activity_log', logErr.message)
+      return json({ ok: true, ad_id: adId, status: after.status ?? null, effective_status: after.effective_status ?? null })
+    } catch (e) {
+      const msg = (e as Error).message
+      return e instanceof MetaError ? json({ ok: false, error: msg }) : json({ error: msg }, 500)
+    }
+  }
 
   try {
     const before = await graph(`${GRAPH}/${adset}?${new URLSearchParams({ fields: 'effective_status,status', access_token: token })}`)
@@ -108,7 +150,7 @@ Deno.serve(async req => {
       actor_email: me.email ?? caller.email,
       action: status === 'PAUSED' ? 'adset.pause' : 'adset.activate',
       details: {
-        launch: { id: launch.id, row_no: launch.row_no, source: launch.source, event_name: launch.event_name, city: launch.city, event_date: launch.event_date },
+        launch: launchInfo,
         adset_id: adset,
         from: before.effective_status ?? null,
         to: after.effective_status ?? null,
