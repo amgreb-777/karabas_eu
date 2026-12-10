@@ -1,6 +1,8 @@
 // Продаж квитків по подіях зі звіту продажів Karabas (sale.karabas.com, «Загальний звіт» за посиланням).
 // Забирає таблицю звіту, зіставляє кожен рядок (подія · дата · місто) із запусками і пише в launches:
-// tickets_sold = «Разом, шт» (продано + у реалізації, сума по сеансах), tickets_detail, tickets_synced_at.
+// tickets_sold = «Разом, шт» (продано + у реалізації), tickets_detail, tickets_synced_at.
+// Лише рекламований сеанс: якщо час події відомий із сайту, таблиці чи вручну (launches.event_time), беруться тільки
+// сеанси з цим часом; інші сеанси того ж дня не додаються. Без надійного часу — усі сеанси події цього дня.
 // Звітів може бути кілька: посилання — у app_settings.sales_report_urls (JSON-масив). Однакові рядки з різних звітів
 // не дублюються. Викликати можуть власник і редактори.
 // Тіло: {} | { "dry_run": true } — лише показати зіставлення без запису
@@ -35,7 +37,10 @@ interface SaleRow {
   /** № звіту в списку app_settings.sales_report_urls */
   rep: number
 }
-interface LaunchLite { id: number; row_no: number; source: string; event_name: string | null; city: string | null; event_date: string | null; tickets_sold: number | null }
+interface LaunchLite {
+  id: number; row_no: number; source: string; event_name: string | null; city: string | null; event_date: string | null; tickets_sold: number | null
+  event_time: string | null; event_time_source: string | null
+}
 
 const ENT: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: '’', nbsp: ' ', laquo: '«', raquo: '»' }
 const unescape = (s: string) => s
@@ -132,15 +137,24 @@ function kyivNow() {
 }
 const days = (a: string, b: string) => Math.abs(Date.parse(a) - Date.parse(b)) / 86_400_000
 
-type Match = { rows: SaleRow[]; by: 'date' | 'moved' }
-/** Та сама дата й місто, назва збігається (усі сеанси цієї події того дня). */
+type Match = { rows: SaleRow[]; by: 'date' | 'moved'; other?: SaleRow[] }
+/** Час рекламованого сеансу, якщо він надійний (сторінка події, таблиця, вручну; не зі звіту продажів). */
+const TRUSTED_TIME = new Set(['site', 'sheet', 'manual'])
+const launchTimes = (l: LaunchLite) =>
+  l.event_time && TRUSTED_TIME.has(l.event_time_source ?? '') ? new Set(l.event_time.match(/\d{2}:\d{2}/g) ?? []) : null
+/** Та сама дата й місто, назва збігається. Якщо відомий час рекламованого сеансу — лише сеанси з цим часом;
+ *  інші сеанси дня (other) не рахуються і не віддаються іншим запускам як «перенесені». */
 function matchDay(l: LaunchLite, byCity: Map<string, SaleRow[]>): Match | null {
   if (!l.event_date || !l.city) return null
   const day = (byCity.get(cityKey(l.city)) ?? []).filter(r => r.date === l.event_date)
     .map(r => ({ r, ...score(l.event_name ?? '', r) })).filter(x => x.s >= 0.6)
   if (!day.length) return null
   const best = Math.max(...day.map(x => x.s))
-  return { rows: day.filter(x => x.s >= best - 1e-9).map(x => x.r), by: 'date' }
+  const all = day.filter(x => x.s >= best - 1e-9).map(x => x.r)
+  const want = launchTimes(l)
+  const mine = want?.size ? all.filter(r => r.time && want.has(r.time)) : []
+  if (!mine.length) return { rows: all, by: 'date' }
+  return { rows: mine, by: 'date', other: all.filter(r => !mine.includes(r)) }
 }
 /** Подію перенесли: рядки звіту, які не забрав жоден запуск з точною датою, віддаємо найближчому за датою
  *  запуску тієї ж події в тому ж місті (±120 днів), у якого збігу за датою немає. */
@@ -241,7 +255,7 @@ Deno.serve(async req => {
   const launches: LaunchLite[] = []
   for (let off = 0; ; off += 1000) { // PostgREST віддає не більше 1000 рядків за запит
     const { data, error: lErr } = await admin.from('launches')
-      .select('id, row_no, source, event_name, city, event_date, tickets_sold')
+      .select('id, row_no, source, event_name, city, event_date, tickets_sold, event_time, event_time_source')
       .gte('event_date', from).lte('event_date', to).order('id').range(off, off + 999)
     if (lErr) return json({ error: lErr.message }, 500)
     launches.push(...(data ?? []))
@@ -263,6 +277,10 @@ Deno.serve(async req => {
     const m = matchDay(l, byCity)
     if (m) { dayMatch.set(l.id, m); m.rows.forEach(r => used.add(r)) }
   }
+  // Сеанси, які не рекламувались (інший час того ж дня), — не «вільні» рядки для перенесених подій
+  const otherSessions = new Set<SaleRow>()
+  for (const m of dayMatch.values()) for (const r of m.other ?? []) if (!used.has(r)) otherSessions.add(r)
+  for (const r of otherSessions) used.add(r)
   const movedMatch = matchMoved(rows.filter(r => !used.has(r)), launches.filter(l => !dayMatch.has(l.id)))
   for (const l of launches) {
     const m = dayMatch.get(l.id) ?? movedMatch.get(l.id)
@@ -320,6 +338,7 @@ Deno.serve(async req => {
     changed_count: linked.filter(x => x.from !== x.qty).length,
     moved_count: linked.filter(x => x.by === 'moved').length,
     unmatched_count: unmatched.length,
+    other_sessions: otherSessions.size,
     failed,
     linked,
     unmatched,
