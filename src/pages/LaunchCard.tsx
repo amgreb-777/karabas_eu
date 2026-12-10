@@ -100,6 +100,8 @@ export default function LaunchCard({ launch, allLaunches, loading, reports, canE
   const clicks = s?.link_clicks ?? null
   const purchases = s?.purchases ?? null
   const impressions = s?.impressions ?? null
+  // Ціна кліку/покупки — за витратами того ж часу, що й кліки (не змішуємо новіші витрати зі старими кліками)
+  const metaSpend = s?.spend ?? null
   const mt = (n: number | null, fmt: (n: number) => string = v => fmtNum(v)) => metricText(n, meta.state, fmt)
   const zeroNote = (n: number | null, what: string) => n === 0 && meta.state === 'ok' ? `справжній нуль: Meta не зафіксувала ${what}` : undefined
   const partialNote = meta.state === 'partial' ? 'дані неповні — див. «Джерела даних»' : meta.state === 'missing' ? 'з Meta ще не завантажено' : undefined
@@ -217,9 +219,9 @@ export default function LaunchCard({ launch, allLaunches, loading, reports, canE
         <Kpi label="Витрачено" value={spend == null ? 'не завантажено' : fmtUsdCents(spend)} muted={spend == null}
           sub={[l.total_budget ? `з бюджету ${fmtUsd(l.total_budget)}` : l.daily_budget ? `${fmtUsd(l.daily_budget)} / день` : null, spendSub].filter(Boolean).join(' · ')} />
         <Kpi label="Кліки по посиланню" {...mt(clicks)}
-          sub={clicks && spend ? `${fmtUsdCents(spend / clicks)} за клік${meta.newerSpend ? ' (кліки старші за витрати)' : ''}` : zeroNote(clicks, 'кліків') ?? partialNote} />
+          sub={clicks && metaSpend ? `${fmtUsdCents(metaSpend / clicks)} за клік` : zeroNote(clicks, 'кліків') ?? partialNote} />
         <Kpi label="Конверсії (покупки)" {...mt(purchases)}
-          sub={purchases && spend ? `${fmtUsdCents(spend / purchases)} за покупку` : zeroNote(purchases, 'покупок із реклами') ?? partialNote ?? 'покупки на сайті з Meta'} accent={!!purchases} />
+          sub={purchases && metaSpend ? `${fmtUsdCents(metaSpend / purchases)} за покупку` : zeroNote(purchases, 'покупок із реклами') ?? partialNote ?? 'покупки на сайті з Meta'} accent={!!purchases} />
         <Kpi
           label="Квитків продано"
           value={l.tickets_sold != null ? fmtNum(soldOf(l)) : sales.state === 'loading' ? '…' : sales.state === 'none' ? 'немає у звіті' : 'не завантажено'}
@@ -231,7 +233,7 @@ export default function LaunchCard({ launch, allLaunches, loading, reports, canE
                lastSnap?.ticketsDelta != null ? `${lastSnap.ticketsDelta >= 0 ? '+' : '−'}${fmtNum(Math.abs(lastSnap.ticketsDelta))} за ${lastSnap.deltaDays > 1 ? days(lastSnap.deltaDays) : 'добу'}` : null,
                l.tickets_detail?.sum ? `${fmtNum(Math.round(l.tickets_detail.sum))} грн` : null,
                l.tickets_detail?.by === 'moved' ? `у звіті дата ${fmtDate(l.tickets_detail.report_date, true)}` : null,
-               l.tickets_synced_at ? `звіт на ${fmtDateTime(l.tickets_synced_at)}` : null].filter(Boolean).join(' · ')}
+               ].filter(Boolean).join(' · ')}
           title={[
             ...(l.tickets_detail?.sessions ?? []).map(x => `${x.session}: продано ${fmtNum(x.sold)}, у реалізації ${fmtNum(x.reserved)}, разом ${fmtNum(x.qty)}`),
             'Рахуються лише фактично продані квитки; «у реалізації» ще не продані.',

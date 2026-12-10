@@ -47,18 +47,18 @@ export function metaSource(l: Launch, s: LaunchStats | null, syncing: boolean, e
     return { ...base, state: 'missing', text: 'ще не завантажено', detail: err ? `Помилка Meta: ${err}` : 'Кліки, покупки й покази ще не підтягувались — натисніть «Оновити з Meta».' }
   }
   const at = fmtDateTime(s.synced_at)
-  if (s.error) return { ...base, state: 'partial', text: `дані неповні · на ${at}`, detail: `Meta повернула помилку: ${s.error}` }
+  if (s.error) return { ...base, state: 'partial', text: `на ${at}`, detail: `Meta повернула помилку: ${s.error}` }
   if (s.link_clicks == null || s.purchases == null || s.impressions == null) {
-    return { ...base, state: 'partial', text: `дані неповні · на ${at}`, detail: 'Meta не повернула частину показників (кліки, покупки чи покази).' }
+    return { ...base, state: 'partial', text: `на ${at}`, detail: 'Meta не повернула частину показників (кліки, покупки чи покази).' }
   }
   const newerSpend = !!l.spent_synced_at && l.spent_synced_at > s.synced_at && l.spent_usd != null && Math.abs(l.spent_usd - (s.spend ?? 0)) > 0.5
   if (newerSpend) {
-    return { state: 'partial', newerSpend, text: `дані неповні · на ${at}`,
+    return { state: 'partial', newerSpend, text: `на ${at}`,
       detail: `Кліки, покупки й покази — на ${at}, а витрати вже оновились на ${fmtDateTime(l.spent_synced_at!)}. Натисніть «Оновити з Meta», щоб вирівняти.` }
   }
   const age = Date.now() - new Date(s.synced_at).getTime()
   if (age > 1.1 * DAY && RUNNING.has(s.adset_status ?? '')) {
-    return { ...base, state: 'partial', text: `застаріли · на ${at}`, detail: 'Група ще показується, а статистика старша за добу.' }
+    return { ...base, state: 'partial', text: `застаріли, на ${at}`, detail: 'Група ще показується, а статистика старша за добу.' }
   }
   return { ...base, state: 'ok', text: `на ${at}` }
 }
@@ -73,7 +73,7 @@ export function salesSource(l: Launch, fr: SyncFreshness | null, syncing: boolea
   const at = l.tickets_synced_at ? fmtDateTime(l.tickets_synced_at) : null
   // Останній звіт цієї події вже не містив — показуємо попередні цифри
   if (l.tickets_synced_at && fr?.sales && Date.parse(fr.sales) - Date.parse(l.tickets_synced_at) > 3_600_000) {
-    return { state: 'partial', text: `не оновлено · на ${at}`, detail: `Останнє оновлення продажів (${fmtDateTime(fr.sales)}) цю подію не знайшло — показано дані на ${at}.` }
+    return { state: 'partial', text: `не оновлено, на ${at}`, detail: `Останнє оновлення продажів (${fmtDateTime(fr.sales)}) цю подію не знайшло — показано дані на ${at}.` }
   }
   return { state: 'ok', text: at ? `звіт на ${at}` : 'є у звіті' }
 }
