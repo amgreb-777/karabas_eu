@@ -3,6 +3,9 @@ import { StackedColumnChart, type StackDatum, type StackSeries } from './Charts'
 import { Icon } from './Icon'
 import { fmtDateTime, fmtNum, fmtUsd, fmtUsdCents, monthLabel } from '../lib/format'
 import { ACCOUNT_ORDER, kyivDay, useDailySpend, type AccountSpend } from '../lib/accountSpend'
+import ExportMenu, { type ExportFormat } from './ExportMenu'
+import { logActivity } from '../lib/activity'
+import type { MonthlyReport, MonthlyRow } from '../lib/dynamicsExport'
 
 const COLORS = ['var(--acc-1)', 'var(--acc-2)']
 const WD = new Intl.DateTimeFormat('uk-UA', { weekday: 'short', timeZone: 'UTC' })
@@ -277,6 +280,73 @@ export default function DailySpend({ period, onPeriodChange }: { period: string;
     }
   }, [main.rows, other.rows, pace.rows, paceMonth, period, cmp, today, curMonth, curYear, idsKey])
 
+  // Дані для експорту — те саме, що на екрані (період, кабінети, порівняння), але з точністю до центів
+  const report = useMemo<MonthlyReport | null>(() => {
+    if (!main.rows || (cmp && !other.rows)) return null
+    const ids = idsKey.split(',')
+    const year = isYear(period)
+    const running = period === curMonth || period === curYear
+    const rows = main.rows.filter(r => ids.includes(r.account_id))
+    // Порівняння, поки період триває, — за ті самі дні (як у підсумках на екрані)
+    const cRows = (other.rows ?? []).filter(r => ids.includes(r.account_id) && (!running || (year ? r.day.slice(5) <= today.slice(5) : true)))
+    const slotOf = (d: string) => (year ? d.slice(5, 7) : d.slice(8, 10))
+    const mb = bucket(rows, slotOf)
+    const cb = bucket(cRows, slotOf)
+    const lastMain = year ? (running ? Number(today.slice(5, 7)) : 12) : running ? Number(today.slice(8, 10)) : daysIn(period)
+    const slots = running || year ? lastMain : Math.max(lastMain, cmp ? daysIn(cmp) : 0)
+    const cmpLen = cmp ? (year ? 12 : daysIn(cmp)) : 0
+    const out: MonthlyRow[] = []
+    for (let i = 1; i <= slots; i++) {
+      const k = String(i).padStart(2, '0')
+      const inMain = i <= lastMain
+      const cell = mb.get(k)
+      const v = (f: Metric) => ids.reduce((s2, id) => s2 + (cell?.get(id)?.[f] ?? 0), 0)
+      const day = `${period}-${k}`
+      out.push({
+        label: year ? MONTHS_NOM[i - 1][0].toUpperCase() + MONTHS_NOM[i - 1].slice(1) : `${k}.${period.slice(5, 7)}`,
+        sub: year ? '' : WD.format(new Date(day + 'T00:00:00Z')),
+        partial: inMain && (year ? `${period}-${k}` === curMonth : day === today),
+        spend: inMain ? v('spend') : null,
+        byAcc: ids.length > 1 ? ids.map(id => cell?.get(id)?.spend ?? 0) : [],
+        impressions: inMain ? v('impressions') : 0,
+        clicks: inMain ? v('link_clicks') : 0,
+        cmpSpend: cmp && i <= cmpLen ? ids.reduce((s2, id) => s2 + (cb.get(k)?.get(id)?.spend ?? 0), 0) : null,
+      })
+    }
+    const fc = view.forecast
+    return {
+      period,
+      periodName: periodName(period),
+      yearMode: year,
+      scope: acc === 'all' ? 'обидва разом' : acc === 'cmp' ? 'обидва, окремими колонками' : (view.series[0]?.label ?? 'один кабінет'),
+      accounts: ids.length > 1 ? ids.map((_, i) => `Кабінет ${i + 1}`) : [],
+      compare: cmp ? { name: periodName(cmp), sameDays: running } : null,
+      rows: out,
+      forecast: fc ? { value: fc.value, perDay: fc.perDay, from: dm(fc.from), to: dm(fc.to), left: fc.left } : null,
+      synced: view.actual?.synced ?? null,
+    }
+  }, [main.rows, other.rows, period, cmp, idsKey, acc, today, curMonth, curYear, view.forecast, view.series, view.actual])
+
+  const [exporting, setExporting] = useState<ExportFormat | null>(null)
+  const [exportErr, setExportErr] = useState<string | null>(null)
+  async function exportAs(fmt: ExportFormat) {
+    if (!report) return
+    const accPart = acc === 'all' ? '' : acc === 'cmp' ? '-kabinety-poruch' : `-kabinet-${ACCOUNT_ORDER.indexOf(acc) + 1}`
+    const file = `dynamika-meta-${period}${accPart}${cmp ? `-vs-${cmp}` : ''}.${fmt}`
+    setExporting(fmt)
+    setExportErr(null)
+    try {
+      const ex = await import('../lib/dynamicsExport')
+      if (fmt === 'xlsx') await ex.exportMonthlyXlsx(report, file)
+      else await ex.exportMonthlyPdf(report, file)
+      logActivity(fmt === 'xlsx' ? 'export.xlsx' : 'export.pdf', null, { file, rows: report.rows.length })
+    } catch (e) {
+      setExportErr('Не вдалося сформувати файл: ' + (e instanceof Error ? e.message : String(e)))
+    } finally {
+      setExporting(null)
+    }
+  }
+
   const t = view.totals
   const c = view.cTotals
   const ready = !!main.rows
@@ -375,6 +445,17 @@ export default function DailySpend({ period, onPeriodChange }: { period: string;
             <option value="">{acc === 'cmp' ? 'Порівняння періодів вимкнене' : 'Без порівняння'}</option>
             {cmpOptions.map(p => <option key={p} value={p}>Порівняти з: {periodName(p).toLowerCase()}</option>)}
           </select>
+          <ExportMenu
+            busy={exporting}
+            onPick={exportAs}
+            formats={['xlsx', 'pdf']}
+            title={report ? 'Завантажити місячний звіт з поточними фільтрами' : 'Дані ще завантажуються'}
+            head={`${name}${acc === 'all' ? '' : ` · ${acc === 'cmp' ? 'кабінети поруч' : `кабінет ${accIdx + 1}`}`}${cmp ? ` · порівняння з ${periodName(cmp).toLowerCase()}` : ''}`}
+            notes={{
+              xlsx: `Таблиця ${unit} з підсумками: витрати, покази, кліки, CTR, CPM, CPC${cmp ? ' і порівняння' : ''}`,
+              pdf: 'Одна сторінка для друку чи надсилання: підсумки зверху, таблиця нижче',
+            }}
+          />
           {acc === 'cmp' && (
             <span className="ds-cmp-hint muted small">
               У режимі «Кабінети поруч» порівняння з іншим періодом недоступне — оберіть «Разом» або «Кабінет 1/2».
@@ -450,6 +531,7 @@ export default function DailySpend({ period, onPeriodChange }: { period: string;
           />
         </div>
       </div>
+      {exportErr && <p className="notice err ds-note">{exportErr}</p>}
       {(main.error || other.error) && (
         <p className="muted small ds-note">Не вдалося оновити з Meta: {main.error ?? other.error}{main.rows ? ' · показано збережені дані' : ''}</p>
       )}

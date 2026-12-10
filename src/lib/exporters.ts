@@ -9,7 +9,7 @@ import { metaShort, showEnd } from './metaStatus'
 import { budgetOf } from '../components/InfoBar'
 import { eventPerTicket, reservedOf, salesByEvent, soldOf, ticketTotals, type EventSales, type TicketTotals } from './tickets'
 
-const BRAND = {
+export const BRAND = {
   accent: '#E8432E',
   ink: '#16161A',
   text: '#2B2B30',
@@ -19,7 +19,7 @@ const BRAND = {
   today: '#FFF6DF',
   good: '#1F8A4C',
 }
-const ARGB = (hex: string) => 'FF' + hex.replace('#', '').toUpperCase()
+export const ARGB = (hex: string) => 'FF' + hex.replace('#', '').toUpperCase()
 
 export interface ExportMeta {
   /** Наприклад: «Таблиця 2026» */
@@ -43,9 +43,9 @@ function totals(rows: Launch[]): Totals {
   return { ...t, tix: ticketTotals(rows) }
 }
 
-const nowLabel = () => fmtDateTime(new Date().toISOString())
+export const nowLabel = () => fmtDateTime(new Date().toISOString())
 const statusLabel = (s: string | null) => (s === 'в показе' ? 'в показі' : s ?? '')
-const saveBlob = (blob: Blob, name: string) => {
+export const saveBlob = (blob: Blob, name: string) => {
   const a = document.createElement('a')
   a.href = URL.createObjectURL(blob)
   a.download = name
@@ -278,12 +278,23 @@ export async function exportXlsx(rows: Launch[], meta: ExportMeta, file: string)
 
 /* ───────────────────────────── PDF ───────────────────────────── */
 
-export async function exportPdf(rows: Launch[], meta: ExportMeta, file: string) {
+type PM = typeof import('pdfmake/build/pdfmake')
+/** pdfmake зі шрифтами Roboto (кирилиця) — вантажиться лише під час експорту. */
+export async function loadPdfMake(): Promise<PM> {
   const [pmMod, vfsMod] = await Promise.all([import('pdfmake/build/pdfmake'), import('pdfmake/build/vfs_fonts')])
-  type PM = typeof import('pdfmake/build/pdfmake')
   const pdfMake = ((pmMod as unknown as { default?: PM }).default ?? pmMod) as PM
   const vfs = (vfsMod as unknown as { default?: Record<string, string> }).default ?? (vfsMod as unknown as Record<string, string>)
   pdfMake.addVirtualFileSystem(vfs)
+  return pdfMake
+}
+/** Завантажує готовий опис документа pdfmake у файл. */
+export async function downloadPdf(doc: unknown, file: string) {
+  const pdfMake = await loadPdfMake()
+  await pdfMake.createPdf(doc as Parameters<PM['createPdf']>[0]).download(file)
+}
+
+export async function exportPdf(rows: Launch[], meta: ExportMeta, file: string) {
+  const pdfMake = await loadPdfMake()
 
   const t = totals(rows)
   const today = todayISO()
