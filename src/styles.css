@@ -1121,3 +1121,19 @@ a.no-link:hover { border-bottom-style: solid; }
 .filter-bar .filter-open { margin-left: auto; gap: 6px; }
 .ds-cmp-hint { flex-basis: 100%; text-align: right; }
 @media (max-width: 720px) { .ds-cmp-hint { text-align: left; } }
+
+/* Картка: джерела даних і стан кожного (іконка + слово, не лише колір) */
+.lc-sources { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px 18px; padding: 10px 14px; font-size: 12.5px; }
+.lc-sources-title { color: var(--text-2); font-weight: 600; flex-basis: 100%; }
+.lc-src { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; color: var(--text-2); min-width: 0; }
+.lc-src b { color: var(--text); font-weight: 600; }
+.lc-src-state { font-weight: 600; padding: 1px 6px; border-radius: 999px; background: var(--surface-2); }
+.lc-src-ok svg, .lc-src-ok .lc-src-state { color: var(--good); }
+.lc-src-ok .lc-src-state { background: var(--good-soft); }
+.lc-src-partial svg, .lc-src-partial .lc-src-state { color: var(--warning); }
+.lc-src-partial .lc-src-state { background: var(--warning-bg); }
+.lc-src-missing svg, .lc-src-none svg, .lc-src-missing .lc-src-state, .lc-src-none .lc-src-state { color: var(--text-3); }
+.lc-src-text { color: var(--text-3); font-variant-numeric: tabular-nums; }
+.lc-src-detail { flex-basis: 100%; color: var(--text-3); font-size: 12px; }
+.kpi-value.kpi-nodata { font-size: 17px; font-weight: 600; color: var(--text-3); padding-top: 7px; }
+@media (max-width: 640px) { .lc-src { flex-basis: 100%; } }
