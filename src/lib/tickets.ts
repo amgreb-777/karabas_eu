@@ -1,0 +1,94 @@
+// Квитки зі звітів продажів Karabas і вартість реклами на квиток.
+//
+// У звіті є «Продано, шт», «У реалізації, шт» і «Разом, шт» = продано + у реалізації. У launches.tickets_sold
+// зберігається «Разом», а розбивка — у tickets_detail. Квитки «у реалізації» ще не продані (видані на реалізацію
+// розповсюджувачам / заброньовані), тому вартість реклами рахуємо лише за проданими.
+//
+// На одну подію буває кілька запусків (різні типи РК). Кожен запуск отримує продажі всієї події, тож у підсумках
+// квитки події рахуються один раз, а витрати всіх її запусків додаються.
+import type { Launch } from '../types'
+
+type L = Pick<Launch, 'tickets_sold' | 'tickets_detail' | 'event_name' | 'city' | 'event_date' | 'spent_usd'>
+
+/** Фактично продано квитків на подію (без «у реалізації»); null — події немає у звітах продажів. */
+export function soldOf(l: L): number | null {
+  if (l.tickets_sold == null) return null
+  return l.tickets_detail?.sold ?? l.tickets_sold
+}
+
+/** Квитки «у реалізації» (ще не продані). */
+export function reservedOf(l: L): number {
+  if (l.tickets_sold == null) return 0
+  return l.tickets_detail?.reserved ?? 0
+}
+
+/** Ключ події: ті самі рядки (сеанси) звіту продажів; без розбивки — назва · місто · дата. */
+export function eventKey(l: L): string {
+  const s = l.tickets_detail?.sessions
+  if (s?.length) return 's:' + s.map(x => `${x.session}|${x.organizer}`).sort().join('§')
+  return 'e:' + [(l.event_name ?? '').trim().toLowerCase(), l.city ?? '', l.event_date ?? ''].join('|')
+}
+
+export interface EventSales {
+  /** Запусків цієї події з даними продажів */
+  launches: number
+  sold: number
+  reserved: number
+  /** «Разом, шт» у звіті */
+  total: number
+  /** Витрати всіх запусків події, $ */
+  spent: number
+}
+
+/** Продажі по подіях: квитки — один раз на подію, витрати — сума всіх її запусків. */
+export function salesByEvent(rows: L[]): Map<string, EventSales> {
+  const out = new Map<string, EventSales>()
+  for (const r of rows) {
+    if (r.tickets_sold == null) continue
+    const k = eventKey(r)
+    const e = out.get(k) ?? { launches: 0, sold: 0, reserved: 0, total: 0, spent: 0 }
+    e.launches++
+    // Запуски однієї події могли оновитися в різний час — беремо найсвіжіші (найбільші) цифри
+    e.sold = Math.max(e.sold, soldOf(r) ?? 0)
+    e.reserved = Math.max(e.reserved, reservedOf(r))
+    e.total = Math.max(e.total, r.tickets_sold)
+    e.spent += r.spent_usd ?? 0
+    out.set(k, e)
+  }
+  return out
+}
+
+export interface TicketTotals {
+  /** Подій з даними продажів */
+  events: number
+  /** Запусків з даними продажів */
+  launches: number
+  sold: number
+  reserved: number
+  total: number
+  /** Витрати запусків подій, де продано хоч один квиток — база для «реклама на квиток» */
+  ticketSpent: number
+  /** Реклама на 1 проданий квиток, $ */
+  perTicket: number | null
+}
+
+export function ticketTotals(rows: L[]): TicketTotals {
+  const t: TicketTotals = { events: 0, launches: 0, sold: 0, reserved: 0, total: 0, ticketSpent: 0, perTicket: null }
+  for (const e of salesByEvent(rows).values()) {
+    t.events++
+    t.launches += e.launches
+    t.sold += e.sold
+    t.reserved += e.reserved
+    t.total += e.total
+    if (e.sold > 0) t.ticketSpent += e.spent
+  }
+  t.perTicket = t.sold ? t.ticketSpent / t.sold : null
+  return t
+}
+
+/** Реклама на 1 проданий квиток для події цього запуску (витрати всіх запусків події з rows). */
+export function eventPerTicket(l: L, byEvent: Map<string, EventSales>): { perTicket: number | null; event: EventSales | null } {
+  if (l.tickets_sold == null) return { perTicket: null, event: null }
+  const e = byEvent.get(eventKey(l)) ?? null
+  return { perTicket: e && e.sold && e.spent ? e.spent / e.sold : null, event: e }
+}

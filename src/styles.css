@@ -490,6 +490,7 @@ th.num .th-btn { justify-content: flex-end; }
 .grid-table .end-plan .plan-tag { margin-left: 0; }
 .plan-tag.warn { background: var(--warning-bg); color: var(--warning); border-color: color-mix(in srgb, var(--warning) 45%, transparent); }
 .tickets { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.t-res { margin-left: 4px; font-size: 11px; color: var(--text-3); font-weight: 450; }
 .plan-tag { display: inline-block; margin-left: 4px; font-size: 11px; font-weight: 600; padding: 1px 6px; border-radius: 6px; background: var(--surface-2); color: var(--text-2); border: 1px dashed var(--border-strong, var(--border)); }
 .pill { display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 10px; border-radius: 99px; border: 1px solid transparent;
   font-size: 12px; font-weight: 600; cursor: pointer; white-space: nowrap; }

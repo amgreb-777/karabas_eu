@@ -4,6 +4,7 @@ import type { ReportsApi } from '../lib/useReports'
 import { downloadReport, openReport, uniqueLabel } from '../lib/useReports'
 import { adsManagerUrl, daysUntil, eventTimeSource, fmtDate, fmtDateTime, fmtNum, fmtUsd, fmtUsdCents, launchNo, needsReport, TEATR_SOURCE } from '../lib/format'
 import { fillDays, mergeDays, useLaunchCard } from '../lib/launchCard'
+import { eventPerTicket, reservedOf, salesByEvent, soldOf } from '../lib/tickets'
 import { ColumnChart } from '../components/Charts'
 import { Icon } from '../components/Icon'
 import AdsetAds from '../components/AdsetAds'
@@ -31,6 +32,8 @@ const META_STATUS: Record<string, string> = {
 
 interface Props {
   launch: Launch | undefined
+  /** Усі запуски — щоб порахувати витрати всіх запусків цієї події на проданий квиток */
+  allLaunches?: Launch[]
   loading: boolean
   reports: ReportsApi
   canEdit: boolean
@@ -45,7 +48,7 @@ const CAN_PAUSE = new Set(['ACTIVE', 'IN_PROCESS', 'PENDING_REVIEW', 'WITH_ISSUE
 const CAN_RESUME = new Set(['PAUSED', 'ADSET_PAUSED'])
 
 /** Картка запуску: усі дані події, статистика з Meta по днях. */
-export default function LaunchCard({ launch, loading, reports, canEdit, onBack, onEdit, onChanged }: Props) {
+export default function LaunchCard({ launch, allLaunches, loading, reports, canEdit, onBack, onEdit, onChanged }: Props) {
   const card = useLaunchCard(launch)
   const [showTable, setShowTable] = useState(false)
   const [toast, setToast] = useState<string | null>(null)
@@ -65,10 +68,11 @@ export default function LaunchCard({ launch, loading, reports, canEdit, onBack, 
     values: rows.map(d => (d.ticketsDelta == null ? null : Math.max(0, d.ticketsDelta))),
     notes: rows.map(d => d.tickets == null ? null
       : d.ticketsDelta == null ? `перший знімок, всього ${fmtNum(d.tickets)} шт`
-      : [d.deltaDays > 1 ? `за ${days(d.deltaDays)}` : null, d.ticketsDelta < 0 ? `повернення ${fmtNum(-d.ticketsDelta)} шт` : null, `всього ${fmtNum(d.tickets)} шт`].filter(Boolean).join(' · ')),
+      : [d.deltaDays > 1 ? `за ${days(d.deltaDays)}` : null, d.ticketsDelta < 0 ? `коригування −${fmtNum(-d.ticketsDelta)} шт (проданих стало менше)` : null, `всього ${fmtNum(d.tickets)} шт`].filter(Boolean).join(' · ')),
     format: (n: number) => `${fmtNum(n)} шт`,
   }), [rows])
   const lastSnap = [...rows].reverse().find(d => d.tickets != null)
+  const byEvent = useMemo(() => salesByEvent(allLaunches ?? (launch ? [launch] : [])), [allLaunches, launch])
 
   if (!launch) {
     return (
@@ -89,11 +93,13 @@ export default function LaunchCard({ launch, loading, reports, canEdit, onBack, 
   const url = adsManagerUrl(l)
   const reps = reports.byLaunch.get(l.id) ?? []
   const detail = l.tickets_detail
+  // Реклама на проданий квиток: витрати всіх запусків цієї події / продані квитки (без «у реалізації»)
+  const tix = eventPerTicket(l, byEvent)
   const updateSales = async () => {
     const res = await card.refreshSales()
     if (!res) return
     setToast(res.launch
-      ? `Продажі оновлено: ${fmtNum(res.launch.qty)} шт${res.launch.from != null && res.launch.from !== res.launch.qty ? ` (було ${fmtNum(res.launch.from)})` : ''}`
+      ? `Продажі оновлено: разом у звіті ${fmtNum(res.launch.qty)} шт${res.launch.from != null && res.launch.from !== res.launch.qty ? ` (було ${fmtNum(res.launch.from)})` : ''}`
       : 'Події не знайдено у звіті продажів')
     onChanged?.()
   }
@@ -192,13 +198,20 @@ export default function LaunchCard({ launch, loading, reports, canEdit, onBack, 
         <Kpi label="Конверсії (покупки)" value={fmtNum(purchases)} sub={purchases && spend ? `${fmtUsdCents(spend / purchases)} за покупку` : 'покупки на сайті з Meta'} accent={!!purchases} />
         <Kpi
           label="Квитків продано"
-          value={l.tickets_sold != null ? fmtNum(l.tickets_sold) : '—'}
+          value={l.tickets_sold != null ? fmtNum(soldOf(l)) : '—'}
           sub={l.tickets_sold == null ? 'події немає у звіті продажів'
-            : [lastSnap?.ticketsDelta != null ? `${lastSnap.ticketsDelta >= 0 ? '+' : '−'}${fmtNum(Math.abs(lastSnap.ticketsDelta))} за ${lastSnap.deltaDays > 1 ? days(lastSnap.deltaDays) : 'добу'}` : null,
+            : [reservedOf(l) ? `ще ${fmtNum(reservedOf(l))} у реалізації` : null,
+               tix.perTicket ? `≈ ${fmtUsdCents(tix.perTicket)} реклами на квиток` : null,
+               lastSnap?.ticketsDelta != null ? `${lastSnap.ticketsDelta >= 0 ? '+' : '−'}${fmtNum(Math.abs(lastSnap.ticketsDelta))} за ${lastSnap.deltaDays > 1 ? days(lastSnap.deltaDays) : 'добу'}` : null,
                l.tickets_detail?.sum ? `${fmtNum(Math.round(l.tickets_detail.sum))} грн` : null,
                l.tickets_detail?.by === 'moved' ? `у звіті дата ${fmtDate(l.tickets_detail.report_date, true)}` : null,
                l.tickets_synced_at ? `звіт на ${fmtDateTime(l.tickets_synced_at)}` : null].filter(Boolean).join(' · ')}
-          title={l.tickets_detail?.sessions.map(x => `${x.session}: ${fmtNum(x.qty)} шт (продано ${fmtNum(x.sold)}, у реалізації ${fmtNum(x.reserved)})`).join('\n')}
+          title={[
+            ...(l.tickets_detail?.sessions ?? []).map(x => `${x.session}: продано ${fmtNum(x.sold)}, у реалізації ${fmtNum(x.reserved)}, разом ${fmtNum(x.qty)}`),
+            'Рахуються лише фактично продані квитки; «у реалізації» ще не продані.',
+            'Реклама на квиток — витрати на рекламу / усі продані квитки події (з будь-якого каналу); це не ціна покупки, атрибутованої Meta (вона — у «Конверсії»).',
+            tix.perTicket && tix.event ? `Реклама на квиток: витрати ${tix.event.launches > 1 ? `усіх ${tix.event.launches} запусків події` : 'запуску'} ${fmtUsdCents(tix.event.spent)} / ${fmtNum(tix.event.sold)} продано` : null,
+          ].filter(Boolean).join('\n')}
         />
         <Kpi label="Покази" value={fmtNum(impressions)} sub={s?.reach ? `охоплення ${fmtNum(s.reach)}` : undefined} />
         <Kpi label="CTR по посиланню" value={clicks && impressions ? `${fmtNum((clicks / impressions) * 100, 2)}%` : '—'} sub={impressions && spend ? `CPM ${fmtUsdCents((spend / impressions) * 1000)}` : undefined} />
@@ -243,8 +256,8 @@ export default function LaunchCard({ launch, loading, reports, canEdit, onBack, 
                   <thead>
                     <tr>
                       <th>День</th><th className="num">Витрати</th><th className="num">Покази</th><th className="num">Охоплення</th><th className="num">Кліки</th><th className="num">Покупки</th>
-                      <th className="num" title="Скільки квитків продано за день: різниця між знімками звіту продажів">Квитків за день</th>
-                      <th className="num" title="«Разом, шт» у звіті продажів на цей день (продано + у реалізації)">Квитків усього</th>
+                      <th className="num" title="Скільки квитків продано за день: різниця між знімками звіту продажів (лише продані, без «у реалізації»)">Квитків за день</th>
+                      <th className="num" title="Продано квитків на цей день за звітом продажів (без «у реалізації»)">Продано всього</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -256,7 +269,7 @@ export default function LaunchCard({ launch, loading, reports, canEdit, onBack, 
                         <td className="num">{fmtNum(d.reach)}</td>
                         <td className="num">{fmtNum(d.link_clicks)}</td>
                         <td className="num">{fmtNum(d.purchases)}</td>
-                        <td className="num" title={d.deltaDays > 1 ? `Приріст за ${days(d.deltaDays)} (між знімками був пропуск)` : undefined}>
+                        <td className="num" title={[d.deltaDays > 1 ? `Приріст за ${days(d.deltaDays)} (між знімками був пропуск)` : null, d.ticketsDelta != null && d.ticketsDelta < 0 ? 'Коригування: проданих квитків у звіті стало менше (повернення окремо не підтверджене)' : null].filter(Boolean).join('\n') || undefined}>
                           {d.ticketsDelta == null ? <span className="muted">—</span> : <b className="t-delta">{d.ticketsDelta > 0 ? '+' : ''}{fmtNum(d.ticketsDelta)}{d.deltaDays > 1 ? '*' : ''}</b>}
                         </td>
                         <td className="num">{d.tickets == null ? <span className="muted">—</span> : fmtNum(d.tickets)}</td>

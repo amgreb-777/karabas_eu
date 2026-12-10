@@ -7,6 +7,7 @@ import type { Launch } from '../types'
 import { adsManagerUrl, campaignName, fmtDate, fmtDateTime, fmtNum, fmtUsd, launchNo, TEATR_SOURCE, todayISO } from './format'
 import { metaShort, showEnd } from './metaStatus'
 import { budgetOf } from '../components/InfoBar'
+import { eventPerTicket, reservedOf, salesByEvent, soldOf, ticketTotals, type EventSales, type TicketTotals } from './tickets'
 
 const BRAND = {
   accent: '#E8432E',
@@ -29,16 +30,17 @@ export interface ExportMeta {
   lastSales?: string | null
 }
 
-interface Totals { count: number; active: number; budget: number; spent: number; tickets: number; ticketEvents: number }
+// Квитки: лише фактично продані (без «у реалізації»), кожна подія один раз — див. lib/tickets.ts
+interface Totals { count: number; active: number; budget: number; spent: number; tix: TicketTotals }
 function totals(rows: Launch[]): Totals {
-  return rows.reduce<Totals>((t, r) => {
+  const t = rows.reduce<Omit<Totals, 'tix'>>((t, r) => {
     t.count++
     if (r.status === 'в показе') t.active++
     t.budget += budgetOf(r)?.amount ?? 0
     t.spent += r.spent_usd ?? 0
-    if (r.tickets_sold != null) { t.tickets += r.tickets_sold; t.ticketEvents++ }
     return t
-  }, { count: 0, active: 0, budget: 0, spent: 0, tickets: 0, ticketEvents: 0 })
+  }, { count: 0, active: 0, budget: 0, spent: 0 })
+  return { ...t, tix: ticketTotals(rows) }
 }
 
 const nowLabel = () => fmtDateTime(new Date().toISOString())
@@ -54,7 +56,7 @@ const saveBlob = (blob: Blob, name: string) => {
 /* ───────────────────────────── Excel ───────────────────────────── */
 
 type Kind = 'text' | 'wrap' | 'date' | 'usd' | 'int' | 'link' | 'bool'
-interface XCol { h: string; w: number; kind: Kind; get: (l: Launch) => unknown }
+interface XCol { h: string; w: number; kind: Kind; get: (l: Launch, ev?: Map<string, EventSales>) => unknown }
 
 const toDate = (iso: string | null | undefined) => (iso ? new Date(iso.slice(0, 10) + 'T00:00:00Z') : null)
 
@@ -73,7 +75,10 @@ const XCOLS: XCol[] = [
   { h: 'Добовий бюджет', w: 12, kind: 'usd', get: l => l.daily_budget },
   { h: 'Загальний бюджет', w: 12, kind: 'usd', get: l => l.total_budget },
   { h: 'Витрати META', w: 14, kind: 'usd', get: l => l.spent_usd },
-  { h: 'Квитків продано', w: 11, kind: 'int', get: l => l.tickets_sold },
+  { h: 'Квитків продано', w: 11, kind: 'int', get: l => soldOf(l) },
+  { h: 'У реалізації', w: 10, kind: 'int', get: l => (l.tickets_sold != null ? reservedOf(l) : null) },
+  { h: 'Разом у звіті', w: 10, kind: 'int', get: l => l.tickets_sold },
+  { h: 'Реклама на проданий квиток', w: 12, kind: 'usd', get: (l, ev) => (ev ? eventPerTicket(l, ev).perTicket : null) },
   { h: 'Запуск', w: 8, kind: 'bool', get: l => l.is_launched },
   { h: 'Звіт', w: 7, kind: 'bool', get: l => l.is_reported },
   { h: 'Назва в кабінеті', w: 34, kind: 'wrap', get: l => campaignName(l) },
@@ -91,6 +96,7 @@ export async function exportXlsx(rows: Launch[], meta: ExportMeta, file: string)
   wb.creator = 'Карабас · Запуски РК'
   wb.created = new Date()
   const t = totals(rows)
+  const ev = salesByEvent(rows)
   const today = todayISO()
   const font = (o: Partial<{ size: number; bold: boolean; color: string; italic: boolean }> = {}) =>
     ({ name: 'Calibri', size: o.size ?? 10, bold: o.bold, italic: o.italic, color: { argb: ARGB(o.color ?? BRAND.text) } })
@@ -130,9 +136,10 @@ export async function exportXlsx(rows: Launch[], meta: ExportMeta, file: string)
     ['Бюджет', Math.round(t.budget), '"$"#,##0'],
     ['Витрати META', Math.round(t.spent), '"$"#,##0'],
     ['Використано бюджету', t.budget ? t.spent / t.budget : '—', '0%'],
-    ['Квитків продано', t.tickets, '#,##0'],
+    ['Квитків продано', t.tix.sold, '#,##0'],
+    ['Реклама на квиток', t.tix.perTicket ?? '—', '"$"#,##0.00'],
   ]
-  const kpiCols = [1, 3, 5, 8, 11, 14]
+  const kpiCols = [1, 3, 5, 8, 11, 14, 17]
   kpis.forEach(([label, value, fmt], i) => {
     const col = kpiCols[i]
     const l = ws.getCell(5, col)
@@ -166,7 +173,7 @@ export async function exportXlsx(rows: Launch[], meta: ExportMeta, file: string)
     const isToday = r.event_date === today
     XCOLS.forEach((c, j) => {
       const cell = row.getCell(j + 1)
-      const v = c.get(r)
+      const v = c.get(r, ev)
       if (c.kind === 'link') {
         cell.value = v ? { text: 'відкрити ↗', hyperlink: String(v) } : null
         cell.font = { ...font({ color: v ? BRAND.accent : BRAND.muted }), underline: !!v }
@@ -205,12 +212,20 @@ export async function exportXlsx(rows: Launch[], meta: ExportMeta, file: string)
   }
   tr.getCell(idx('Загальний бюджет')).value = sum('Загальний бюджет')
   tr.getCell(idx('Витрати META')).value = sum('Витрати META')
-  tr.getCell(idx('Квитків продано')).value = sum('Квитків продано')
+  // Квитки — не SUBTOTAL: подія з кількома запусками має рахуватися один раз (тільки продані)
+  tr.getCell(idx('Квитків продано')).value = t.tix.sold
+  tr.getCell(idx('У реалізації')).value = t.tix.reserved
+  tr.getCell(idx('Разом у звіті')).value = t.tix.total
+  tr.getCell(idx('Реклама на проданий квиток')).value = t.tix.perTicket
+  tr.getCell(idx('Реклама на проданий квиток')).numFmt = '"$"#,##0.00'
+  for (const h of ['Квитків продано', 'У реалізації', 'Разом у звіті']) tr.getCell(idx(h)).numFmt = '#,##0'
+  tr.getCell(idx('Квитків продано')).note = 'Фактично продані квитки (без «у реалізації»). Кожна подія рахується один раз, навіть якщо на неї кілька запусків. Підсумок не змінюється від автофільтра Excel.'
+  tr.getCell(idx('Реклама на проданий квиток')).note = 'Витрати всіх запусків подій з продажами / продані квитки (кожна подія один раз).'
   for (let c = 1; c <= last; c++) {
     const cell = tr.getCell(c)
     cell.font = font({ bold: true, color: BRAND.ink })
     cell.border = { top: { style: 'medium', color: { argb: ARGB(BRAND.ink) } } }
-    cell.alignment = { vertical: 'middle', horizontal: c >= idx('Добовий бюджет') && c <= idx('Квитків продано') ? 'right' : 'left' }
+    cell.alignment = { vertical: 'middle', horizontal: c >= idx('Добовий бюджет') && c <= idx('Реклама на проданий квиток') ? 'right' : 'left' }
   }
   tr.getCell(idx('Загальний бюджет')).numFmt = '"$"#,##0.00'
   tr.getCell(idx('Витрати META')).numFmt = '"$"#,##0.00'
@@ -220,17 +235,12 @@ export async function exportXlsx(rows: Launch[], meta: ExportMeta, file: string)
   ws.pageSetup.printTitlesRow = `${HEAD}:${HEAD}`
 
   // Другий аркуш — по містах
-  const byCity = new Map<string, Totals>()
+  const cityRows = new Map<string, Launch[]>()
   for (const r of rows) {
     const k = r.city || '—'
-    const cur = byCity.get(k) ?? { count: 0, active: 0, budget: 0, spent: 0, tickets: 0, ticketEvents: 0 }
-    cur.count++
-    if (r.status === 'в показе') cur.active++
-    cur.budget += budgetOf(r)?.amount ?? 0
-    cur.spent += r.spent_usd ?? 0
-    cur.tickets += r.tickets_sold ?? 0
-    byCity.set(k, cur)
+    cityRows.set(k, [...(cityRows.get(k) ?? []), r])
   }
+  const byCity = new Map([...cityRows].map(([k, rs]) => [k, totals(rs)] as const))
   const cs = wb.addWorksheet('По містах', { views: [{ state: 'frozen', ySplit: 4, showGridLines: false }] })
   cs.columns = [{ width: 24 }, { width: 12 }, { width: 12 }, { width: 14 }, { width: 14 }, { width: 14 }, { width: 14 }]
   cs.getCell(1, 1).value = 'Карабас'
@@ -238,7 +248,7 @@ export async function exportXlsx(rows: Launch[], meta: ExportMeta, file: string)
   cs.getCell(2, 1).value = 'Підсумки по містах · ' + (meta.filters.length ? meta.filters.join(' · ') : 'усі запуски')
   cs.getCell(2, 1).font = font({ size: 10, color: BRAND.muted })
   for (let c = 1; c <= 7; c++) cs.getCell(2, c).border = { bottom: { style: 'medium', color: { argb: ARGB(BRAND.accent) } } }
-  const ch = ['Місто', 'Запусків', 'У показі', 'Бюджет', 'Витрати META', 'Квитків', 'Реклама на квиток']
+  const ch = ['Місто', 'Запусків', 'У показі', 'Бюджет', 'Витрати META', 'Квитків продано', 'Реклама на проданий квиток']
   ch.forEach((h, i) => {
     const cell = cs.getCell(4, i + 1)
     cell.value = h
@@ -249,7 +259,7 @@ export async function exportXlsx(rows: Launch[], meta: ExportMeta, file: string)
   cs.getRow(4).height = 24
   ;[...byCity.entries()].sort((a, b) => b[1].spent - a[1].spent).forEach(([city, v], i) => {
     const row = cs.getRow(5 + i)
-    const vals = [city, v.count, v.active, v.budget, v.spent, v.tickets || null, v.tickets ? v.spent / v.tickets : null]
+    const vals = [city, v.count, v.active, v.budget, v.spent, v.tix.sold || null, v.tix.perTicket]
     vals.forEach((x, j) => {
       const cell = row.getCell(j + 1)
       cell.value = x as string | number | null
@@ -325,7 +335,10 @@ export async function exportPdf(rows: Launch[], meta: ExportMeta, file: string) 
         { text: r.spent_usd != null ? fmtUsd(r.spent_usd) : '—', fontSize: 8 },
         pct != null ? { text: `${pct}% бюджету`, fontSize: 6.5, color: pct > 102 ? BRAND.accent : BRAND.muted } : null,
       ].filter(Boolean), alignment: 'right' }),
-      cell({ text: r.tickets_sold != null ? fmtNum(r.tickets_sold) : '—', fontSize: 8, alignment: 'right', bold: r.tickets_sold != null && !past }),
+      cell({ stack: [
+        { text: r.tickets_sold != null ? fmtNum(soldOf(r)) : '—', fontSize: 8, bold: r.tickets_sold != null && !past },
+        reservedOf(r) ? { text: `+${fmtNum(reservedOf(r))} у реаліз.`, fontSize: 6.5, color: BRAND.muted } : null,
+      ].filter(Boolean), alignment: 'right' }),
     ])
   }
   body.push([
@@ -333,7 +346,7 @@ export async function exportPdf(rows: Launch[], meta: ExportMeta, file: string) 
     { text: `Разом · ${fmtNum(t.count)} запусків`, bold: true, fontSize: 8.5, color: BRAND.ink, colSpan: 5 }, {}, {}, {}, {},
     { text: fmtUsd(Math.round(t.budget)), bold: true, fontSize: 8.5, alignment: 'right', color: BRAND.ink },
     { text: fmtUsd(Math.round(t.spent)), bold: true, fontSize: 8.5, alignment: 'right', color: BRAND.ink },
-    { text: fmtNum(t.tickets), bold: true, fontSize: 8.5, alignment: 'right', color: BRAND.ink },
+    { text: fmtNum(t.tix.sold), bold: true, fontSize: 8.5, alignment: 'right', color: BRAND.ink },
   ])
 
   const logo = {
@@ -394,8 +407,8 @@ export async function exportPdf(rows: Launch[], meta: ExportMeta, file: string) 
             kpi('Запусків', fmtNum(t.count)),
             kpi('У показі', fmtNum(t.active)),
             kpi('Витрати META', fmtUsd(Math.round(t.spent)), usedPct != null ? `${usedPct}% з ${fmtUsd(Math.round(t.budget))} бюджету` : undefined),
-            kpi('Квитків продано', fmtNum(t.tickets), t.ticketEvents ? `по ${fmtNum(t.ticketEvents)} подіях` : undefined),
-            kpi('Реклама на квиток', t.tickets ? fmtUsd(Math.round((rows.reduce((s, r) => s + (r.tickets_sold ? r.spent_usd ?? 0 : 0), 0) / t.tickets) * 100) / 100) : '—', 'по подіях з продажами'),
+            kpi('Квитків продано', fmtNum(t.tix.sold), t.tix.events ? `по ${fmtNum(t.tix.events)} подіях${t.tix.reserved ? ` · ще ${fmtNum(t.tix.reserved)} у реалізації` : ''}` : undefined),
+            kpi('Реклама на квиток', t.tix.perTicket ? fmtUsd(Math.round(t.tix.perTicket * 100) / 100) : '—', 'на проданий квиток, кожна подія один раз'),
           ]],
         },
         layout: {
