@@ -972,7 +972,8 @@ a.no-link:hover { border-bottom-style: solid; }
 
 /* Тижні × тип бюджету (вкладка «Динаміка») */
 .bw { display: flex; flex-direction: column; gap: 14px; }
-.bw-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 24px; }
+.bw-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 8px 24px; }
+.bw-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; min-width: 0; flex: 1 1 320px; }
 .bw-head h2 { margin: 0; }
 .bw-head p { margin: 0; }
 .bw-loading { margin: 0; }

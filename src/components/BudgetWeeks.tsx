@@ -1,4 +1,8 @@
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
+import ExportMenu, { type ExportFormat } from './ExportMenu'
+import { logActivity } from '../lib/activity'
+import { monthLabel } from '../lib/format'
+import type { WeeklyReport } from '../lib/dynamicsExport'
 import type { Launch } from '../types'
 import { BUDGET_CATEGORIES, budgetCategory, type BudgetCategory } from '../lib/budget'
 import { useAdsetSpend } from '../lib/adsetSpend'
@@ -32,7 +36,8 @@ interface Week {
   start: string
   end: string
   outside: string[] // дні тижня поза місяцем
-  partial: boolean // тиждень ще не завершився
+  partial: boolean // тиждень триває зараз
+  future: boolean // тиждень ще не почався
 }
 
 type Cell = { all: number; inMonth: number }
@@ -66,7 +71,7 @@ export default function BudgetWeeks({ period, launches }: { period: string; laun
       const e = addDays(s, 6)
       const outside: string[] = []
       for (let d = s; d <= e; d = addDays(d, 1)) if (d.slice(0, 7) !== month) outside.push(d)
-      weeks.push({ n, start: s, end: e, outside, partial: e >= today })
+      weeks.push({ n, start: s, end: e, outside, partial: e >= today && s <= today, future: s > today })
     }
     const cells = new Map<BudgetCategory, Cell[]>()
     const totals: Cell[] = weeks.map(() => ({ all: 0, inMonth: 0 }))
@@ -102,6 +107,57 @@ export default function BudgetWeeks({ period, launches }: { period: string; laun
     return { byAdsets, diff: Math.round((byAdsets - byDays) * 100) / 100 }
   }, [month, data.rows, daily.rows, today])
 
+  // Дані для експорту — та сама таблиця, що на екрані
+  const report = useMemo<WeeklyReport | null>(() => {
+    if (!month || !table || !table.rows.length) return null
+    const nom = MONTHS_NOM[monthIdx(`${month}-01`)]
+    const notes = ['Колонки — справжні календарні тижні пн–нд. «Разом» — лише дні обраного місяця.']
+    if (table.before > 0) notes.push(`Перший тиждень захоплює ${extraDays(table.weeks[0].outside)!.slice(2)} — ${fmtUsdCents(table.before)} з попереднього місяця не входять у «Разом».`)
+    if (table.after > 0) notes.push(`Останній тиждень заходить у наступний місяць — ${fmtUsdCents(table.after)} не входять у «Разом».`)
+    if (table.weeks.some(w => w.partial)) notes.push('Тиждень з позначкою «неповний» ще триває — суми зростатимуть.')
+    if (table.weeks.some(w => w.future)) notes.push('Тижні з позначкою «попереду» ще не почалися.')
+    if (check && Math.abs(check.diff) >= 0.01) notes.push(`Підсумок за завершені дні відрізняється від денного розрізу по кабінетах на ${fmtUsdCents(Math.abs(check.diff))}${Math.abs(check.diff) < 1 ? ' — округлення Meta по групах' : ' — дані Meta ще оновлюються'}.`)
+    notes.push(`Гривня — перерахунок за фіксованим курсом ${UAH_RATE} ₴/$, а не курс на дату кожної транзакції.`)
+    notes.push('Тип бюджету — з запуску в застосунку за ID групи; для груп, яких там немає, — за назвою групи в кабінеті.')
+    return {
+      month,
+      monthName: monthLabel(month, true),
+      nom,
+      rate: UAH_RATE,
+      weeks: table.weeks.map(w => ({
+        n: w.n,
+        range: `${dm(w.start)}–${dm(w.end)}`,
+        note: [extraDays(w.outside), w.partial ? 'неповний' : w.future ? 'попереду' : null].filter(Boolean).join(' · '),
+        split: w.outside.length > 0,
+        future: w.future,
+      })),
+      rows: table.rows.map(r => ({ label: r.label, cells: r.cells.map(c => c.all), total: r.month })),
+      totals: table.totals.map(c => c.all),
+      totalsIn: table.totals.map(c => c.inMonth),
+      monthTotal: table.monthTotal,
+      notes,
+    }
+  }, [month, table, check])
+
+  const [exporting, setExporting] = useState<ExportFormat | null>(null)
+  const [exportErr, setExportErr] = useState<string | null>(null)
+  async function exportAs(fmt: ExportFormat) {
+    if (!report) return
+    const file = `tyzhni-biudzhet-${report.month}.${fmt}`
+    setExporting(fmt)
+    setExportErr(null)
+    try {
+      const ex = await import('../lib/dynamicsExport')
+      if (fmt === 'xlsx') await ex.exportWeeklyXlsx(report, file)
+      else await ex.exportWeeklyPdf(report, file)
+      logActivity(fmt === 'xlsx' ? 'export.xlsx' : 'export.pdf', null, { file, rows: report.rows.length })
+    } catch (e) {
+      setExportErr('Не вдалося сформувати файл: ' + (e instanceof Error ? e.message : String(e)))
+    } finally {
+      setExporting(null)
+    }
+  }
+
   if (!month) {
     return (
       <section className="card bw">
@@ -117,9 +173,26 @@ export default function BudgetWeeks({ period, launches }: { period: string; laun
   return (
     <section className="card bw" aria-labelledby="bw-title">
       <div className="bw-head">
-        <h2 id="bw-title">Тижні × тип бюджету</h2>
-        <p className="muted small">долар зверху, гривня під ним за курсом {UAH_RATE} ₴/$ · колонки — справжні календарні тижні, «Разом» — лише {nom}</p>
+        <div className="bw-title">
+          <h2 id="bw-title">Тижні × тип бюджету</h2>
+          <p className="muted small">долар зверху, гривня під ним за курсом {UAH_RATE} ₴/$ · колонки — справжні календарні тижні, «Разом» — лише {nom}</p>
+        </div>
+        {report && (
+          <ExportMenu
+            busy={exporting}
+            onPick={exportAs}
+            formats={['xlsx', 'pdf']}
+            label="Експорт тижнів"
+            title="Завантажити тижневий звіт за типами бюджету"
+            head={`Тижні × тип бюджету · ${report.monthName}`}
+            notes={{
+              xlsx: 'Дві таблиці — у доларах і в гривнях — з підсумками по тижнях і за місяць',
+              pdf: 'Одна сторінка: обидві таблиці й пояснення до тижнів на межі місяця',
+            }}
+          />
+        )}
       </div>
+      {exportErr && <div className="notice err">{exportErr}</div>}
 
       {data.error && <div className="notice err">{data.error}</div>}
       {!data.error && !table && <p className="muted bw-loading">Завантажую витрати по групах оголошень з Meta…</p>}
@@ -136,7 +209,7 @@ export default function BudgetWeeks({ period, launches }: { period: string; laun
                     <th scope="col" key={w.start}>
                       <span className="bw-wk">{w.n}-й тиждень</span>
                       <span className="bw-range">{dm(w.start)}–{dm(w.end)}</span>
-                      <span className="bw-note">{[extraDays(w.outside), w.partial ? 'неповний' : null].filter(Boolean).join(' · ') || ' '}</span>
+                      <span className="bw-note">{[extraDays(w.outside), w.partial ? 'неповний' : w.future ? 'попереду' : null].filter(Boolean).join(' · ') || ' '}</span>
                     </th>
                   ))}
                   <th scope="col">
@@ -150,7 +223,7 @@ export default function BudgetWeeks({ period, launches }: { period: string; laun
                 {table.rows.map(r => (
                   <tr key={r.key}>
                     <th scope="row" className="bw-type"><span className="bw-dot" style={{ background: r.color }} />{r.label}</th>
-                    {r.cells.map((c, i) => <Num key={i} c={c} split={table.weeks[i].outside.length > 0} loc={loc} />)}
+                    {r.cells.map((c, i) => <Num key={i} c={c} split={table.weeks[i].outside.length > 0} loc={loc} future={table.weeks[i].future} />)}
                     <td className="bw-sum"><b>{money(r.month)}</b><span className="bw-uah">{uah(r.month)}</span></td>
                   </tr>
                 ))}
@@ -158,7 +231,7 @@ export default function BudgetWeeks({ period, launches }: { period: string; laun
               <tfoot>
                 <tr>
                   <th scope="row" className="bw-type">Загальний підсумок</th>
-                  {table.totals.map((c, i) => <Num key={i} c={c} split={table.weeks[i].outside.length > 0} loc={loc} />)}
+                  {table.totals.map((c, i) => <Num key={i} c={c} split={table.weeks[i].outside.length > 0} loc={loc} future={table.weeks[i].future} />)}
                   <td className="bw-sum"><b>{money(table.monthTotal)}</b><span className="bw-uah">{uah(table.monthTotal)}</span></td>
                 </tr>
               </tfoot>
@@ -183,7 +256,8 @@ export default function BudgetWeeks({ period, launches }: { period: string; laun
   )
 }
 
-function Num({ c, split, loc }: { c: Cell; split: boolean; loc: string }) {
+function Num({ c, split, loc, future }: { c: Cell; split: boolean; loc: string; future: boolean }) {
+  if (future) return <td><span className="bw-usd muted">—</span></td>
   return (
     <td>
       <span className="bw-usd">{money(c.all)}</span>
