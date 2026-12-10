@@ -1113,3 +1113,11 @@ a.no-link:hover { border-bottom-style: solid; }
   .export-txt b { font-size: 15px; }
   .export-txt small { font-size: 13px; }
 }
+
+/* Рядок активних фільтрів над таблицею «Запуски» */
+.active-filters { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 0 0 12px; padding: 8px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-2, var(--surface)); font-size: 13px; }
+.active-filters > span { flex: 1 1 260px; min-width: 0; }
+.active-filters.from-dash { border-color: color-mix(in srgb, var(--accent) 40%, var(--border)); }
+.filter-bar .filter-open { margin-left: auto; gap: 6px; }
+.ds-cmp-hint { flex-basis: 100%; text-align: right; }
+@media (max-width: 720px) { .ds-cmp-hint { text-align: left; } }

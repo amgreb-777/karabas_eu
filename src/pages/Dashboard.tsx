@@ -231,6 +231,11 @@ export default function Dashboard({ rows: rawRows, loading, onOpenLaunches }: { 
   if (loading && !rawRows.length) return <div className="splash inline"><div className="spinner" /></div>
 
   const filtersOn = month || type || city || src
+  // Таблиця «Запуски» відкривається з тими самими фільтрами, щоб не експортувати зайві рядки
+  const openTable = () => onOpenLaunches({
+    fromDashboard: { year, count: scoped.length },
+    src, type, city: city ?? '', startMonth: month, status: '', period: 'all', flag: '',
+  })
   return (
     <div className="page dashboard">
       <div className="page-head">
@@ -282,6 +287,9 @@ export default function Dashboard({ rows: rawRows, loading, onOpenLaunches }: { 
           <button className="btn ghost small" onClick={restoreFilters}><Icon name="arrowLeft" size={16} />Повернути фільтри</button>
         ) : null}
         <span className="filter-hint muted small">Клік по стовпчику чи рядку графіка теж фільтрує</span>
+        <button className="btn small filter-open" onClick={openTable} title="Відкрити таблицю «Запуски» з тими самими фільтрами (таблиця, місяць запуску, тип РК, місто)">
+          {filtersOn ? `Ці ${fmtNum(scoped.length)} у таблиці` : 'Відкрити таблицю'}<Icon name="arrowRight" size={16} />
+        </button>
       </div>
 
       {rawRows.length > 0 && scoped.length === 0 && (
@@ -323,7 +331,7 @@ export default function Dashboard({ rows: rawRows, loading, onOpenLaunches }: { 
             <AttentionItem tone="serious" count={attention.noReport.length} title="Без звіту (події за останні 30 днів)" items={attention.noReport}
               onOpen={id => onOpenLaunches({ openId: id })} onShowAll={() => onOpenLaunches({ status: '', period: 'past', flag: 'not_reported' })} />
           </div>
-          <button className="btn small" onClick={() => onOpenLaunches()}>Відкрити таблицю запусків <Icon name="arrowRight" size={16} /></button>
+          <button className="btn small" onClick={openTable}>Відкрити таблицю запусків <Icon name="arrowRight" size={16} /></button>
         </section>
       )}
 

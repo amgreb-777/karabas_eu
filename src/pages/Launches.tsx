@@ -30,6 +30,14 @@ export interface LaunchesIntent {
   status?: string
   period?: Period
   flag?: '' | 'not_launched' | 'not_reported'
+  /** Фільтри дашборда, які переносяться в таблицю */
+  src?: '' | 'main' | 'teatr'
+  type?: string
+  city?: string
+  /** Місяць запуску (yyyy-mm) */
+  startMonth?: string
+  /** Перехід кнопкою з дашборда: рік і кількість запусків, які там було видно */
+  fromDashboard?: { year: string; count: number }
 }
 
 interface Props {
@@ -88,11 +96,13 @@ export default function Launches({ rows: allRows, loading, canEdit, update, crea
   const [q, setQ] = useState('')
   const year = String(LAUNCHES_YEAR)
   const [status, setStatus] = useState<string>(intent?.status ?? (intent?.openId ? '' : prefs.status ?? ''))
-  const [type, setType] = useState<string>(prefs.type ?? '')
-  const [city, setCity] = useState<string>('')
-  const [src, setSrc] = useState<'' | 'main' | 'teatr'>(intent?.openId || intent?.flag !== undefined ? '' : prefs.src ?? '')
+  const [type, setType] = useState<string>(intent?.type ?? (intent?.fromDashboard ? '' : prefs.type ?? ''))
+  const [city, setCity] = useState<string>(intent?.city ?? '')
+  const [src, setSrc] = useState<'' | 'main' | 'teatr'>(intent?.src ?? (intent?.openId || intent?.flag !== undefined ? '' : prefs.src ?? ''))
   const [month, setMonth] = useState<string>('')
-  const [startMonth, setStartMonth] = useState<string>('')
+  const [startMonth, setStartMonth] = useState<string>(intent?.startMonth ?? '')
+  /** Банер «відкрито з дашборда» — доки користувач його не закрив */
+  const [fromDash, setFromDash] = useState(intent?.fromDashboard ?? null)
   /** Час події: '' — будь-який, day / evening / none — період, «18:00» — точний час сеансу. */
   const [etime, setEtime] = useState<string>('')
   const [hasRep, setHasRep] = useState<'' | 'with' | 'without'>('')
@@ -602,6 +612,23 @@ export default function Launches({ rows: allRows, loading, canEdit, update, crea
         )}
         {(activeFilters > 0 || q) && <button className="btn ghost small" onClick={resetFilters}>Скинути все</button>}
       </div>
+
+      {/* Активні фільтри видно завжди (навіть коли панель фільтрів згорнута) — щоб не експортувати зайві рядки */}
+      {(activeFilters > 0 || q.trim() || fromDash) && (
+        <div className={'active-filters' + (fromDash ? ' from-dash' : '')} role="status">
+          <Icon name="filter" size={15} />
+          <span>
+            {fromDash && <b>З дашборда · </b>}
+            {filterLabels().length ? <>Фільтри: {filterLabels().join(' · ')}</> : 'Без фільтрів'}
+            <span className="muted"> — показано {fmtNum(filtered.length)} з {fmtNum(rows.length)} запусків</span>
+            {fromDash && fromDash.count !== filtered.length && (
+              <span className="muted"> (на дашборді було {fmtNum(fromDash.count)}{fromDash.year !== String(LAUNCHES_YEAR) ? `; таблиця показує лише ${LAUNCHES_YEAR} рік, а на дашборді обрано ${fromDash.year || 'усі роки'}` : ''})</span>
+            )}
+          </span>
+          {(activeFilters > 0 || q.trim()) && <button className="btn ghost small" onClick={() => { resetFilters(); setFromDash(null) }}>Скинути</button>}
+          {fromDash && !(activeFilters > 0 || q.trim()) && <button className="btn ghost small" onClick={() => setFromDash(null)} aria-label="Закрити">Закрити</button>}
+        </div>
+      )}
 
       <div className="stat-tiles" aria-label="Підсумки за відфільтрованими запусками">
         <div className="stat-tile compact" title="Скільки подій зараз у показі (статус «в показі») серед відфільтрованих">

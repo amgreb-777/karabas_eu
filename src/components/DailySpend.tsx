@@ -98,7 +98,7 @@ const ACC_VIEWS: { id: AccView; label: string; title: string }[] = [
   { id: 'all', label: 'Разом', title: 'Обидва кабінети сукупно' },
   { id: ACCOUNT_ORDER[0], label: 'Кабінет 1', title: 'Лише кабінет 1' },
   { id: ACCOUNT_ORDER[1], label: 'Кабінет 2', title: 'Лише кабінет 2' },
-  { id: 'cmp', label: 'Порівняння', title: 'Кабінети поруч: стовпчик кожного кабінету окремо' },
+  { id: 'cmp', label: 'Кабінети поруч', title: 'Стовпчик кожного кабінету окремо. Порівняння з іншим періодом у цьому режимі вимкнене' },
 ]
 
 /** Доступні періоди: місяці й роки, за які Meta ще віддає статистику (від найновіших). */
@@ -372,9 +372,14 @@ export default function DailySpend({ period, onPeriodChange }: { period: string;
           <PeriodPicker period={period} onChange={onPeriodChange} />
           <select className="ds-cmp" value={cmp} onChange={e => setCmp(e.target.value)} aria-label="Порівняти з періодом" disabled={acc === 'cmp'}
             title={acc === 'cmp' ? 'Порівняння періодів доступне в режимах «Разом» і «Кабінет 1/2»' : undefined}>
-            <option value="">Без порівняння</option>
+            <option value="">{acc === 'cmp' ? 'Порівняння періодів вимкнене' : 'Без порівняння'}</option>
             {cmpOptions.map(p => <option key={p} value={p}>Порівняти з: {periodName(p).toLowerCase()}</option>)}
           </select>
+          {acc === 'cmp' && (
+            <span className="ds-cmp-hint muted small">
+              У режимі «Кабінети поруч» порівняння з іншим періодом недоступне — оберіть «Разом» або «Кабінет 1/2».
+            </span>
+          )}
         </div>
       </div>
 
