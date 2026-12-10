@@ -178,6 +178,7 @@ export default function App() {
               <LaunchCard
                 key={cardId}
                 launch={data.rows.find(r => r.id === cardId)}
+                allLaunches={data.rows}
                 loading={data.loading}
                 reports={reports}
                 canEdit={canEdit}

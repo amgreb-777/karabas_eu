@@ -280,7 +280,7 @@ export function describe(r: ActivityRow): string | null {
     case 'sales.sync':
       if (d.mode === 'launch') {
         const one = d.launch as { qty: number; from: number | null } | null | undefined
-        return one ? `оновлено одну подію: ${Number(one.qty).toLocaleString('uk-UA')} шт${one.from != null && one.from !== one.qty ? ` (було ${Number(one.from).toLocaleString('uk-UA')})` : ''}` : 'подію не знайдено у звіті продажів'
+        return one ? `оновлено одну подію: разом у звіті ${Number(one.qty).toLocaleString('uk-UA')} шт${one.from != null && one.from !== one.qty ? ` (було ${Number(one.from).toLocaleString('uk-UA')})` : ''}` : 'подію не знайдено у звіті продажів'
       }
       if (d.linked_count === undefined) return null
       return [

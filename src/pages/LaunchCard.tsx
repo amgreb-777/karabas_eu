@@ -4,6 +4,8 @@ import type { ReportsApi } from '../lib/useReports'
 import { downloadReport, openReport, uniqueLabel } from '../lib/useReports'
 import { adsManagerUrl, daysUntil, eventTimeSource, fmtDate, fmtDateTime, fmtNum, fmtUsd, fmtUsdCents, launchNo, needsReport, TEATR_SOURCE } from '../lib/format'
 import { fillDays, mergeDays, useLaunchCard } from '../lib/launchCard'
+import { eventPerTicket, reservedOf, salesByEvent, soldOf } from '../lib/tickets'
+import { metaSource, metricText, salesSource, sheetsSource, useSyncFreshness, type DataState, type SourceInfo } from '../lib/freshness'
 import { ColumnChart } from '../components/Charts'
 import { Icon } from '../components/Icon'
 import AdsetAds from '../components/AdsetAds'
@@ -31,6 +33,8 @@ const META_STATUS: Record<string, string> = {
 
 interface Props {
   launch: Launch | undefined
+  /** Усі запуски — щоб порахувати витрати всіх запусків цієї події на проданий квиток */
+  allLaunches?: Launch[]
   loading: boolean
   reports: ReportsApi
   canEdit: boolean
@@ -45,11 +49,12 @@ const CAN_PAUSE = new Set(['ACTIVE', 'IN_PROCESS', 'PENDING_REVIEW', 'WITH_ISSUE
 const CAN_RESUME = new Set(['PAUSED', 'ADSET_PAUSED'])
 
 /** Картка запуску: усі дані події, статистика з Meta по днях. */
-export default function LaunchCard({ launch, loading, reports, canEdit, onBack, onEdit, onChanged }: Props) {
+export default function LaunchCard({ launch, allLaunches, loading, reports, canEdit, onBack, onEdit, onChanged }: Props) {
   const card = useLaunchCard(launch)
   const [showTable, setShowTable] = useState(false)
   const [toast, setToast] = useState<string | null>(null)
   const [switching, setSwitching] = useState(false)
+  const fresh = useSyncFreshness()
 
   const series = useMemo(() => fillDays(card.daily), [card.daily])
   // Спільна шкала днів для витрат і продажів квитків (знімки щодня о 9:00 та ручні оновлення)
@@ -65,10 +70,11 @@ export default function LaunchCard({ launch, loading, reports, canEdit, onBack, 
     values: rows.map(d => (d.ticketsDelta == null ? null : Math.max(0, d.ticketsDelta))),
     notes: rows.map(d => d.tickets == null ? null
       : d.ticketsDelta == null ? `перший знімок, всього ${fmtNum(d.tickets)} шт`
-      : [d.deltaDays > 1 ? `за ${days(d.deltaDays)}` : null, d.ticketsDelta < 0 ? `повернення ${fmtNum(-d.ticketsDelta)} шт` : null, `всього ${fmtNum(d.tickets)} шт`].filter(Boolean).join(' · ')),
+      : [d.deltaDays > 1 ? `за ${days(d.deltaDays)}` : null, d.ticketsDelta < 0 ? `коригування −${fmtNum(-d.ticketsDelta)} шт (проданих стало менше)` : null, `всього ${fmtNum(d.tickets)} шт`].filter(Boolean).join(' · ')),
     format: (n: number) => `${fmtNum(n)} шт`,
   }), [rows])
   const lastSnap = [...rows].reverse().find(d => d.tickets != null)
+  const byEvent = useMemo(() => salesByEvent(allLaunches ?? (launch ? [launch] : [])), [allLaunches, launch])
 
   if (!launch) {
     return (
@@ -81,19 +87,35 @@ export default function LaunchCard({ launch, loading, reports, canEdit, onBack, 
 
   const l = launch
   const s = card.stats
-  const spend = s?.spend ?? l.spent_usd
+  // Стан кожного джерела окремо: Meta (статистика групи), продажі Karabas, Google Sheets
+  const meta = metaSource(l, s, card.syncing, card.statsErr)
+  const sales = salesSource(l, fresh, card.salesSyncing)
+  const sheets = sheetsSource(l, fresh)
+  // Витрати — найсвіжіше з двох оновлень Meta (статистика групи або щоденне оновлення витрат)
+  const spendFromLaunch = !s || meta.newerSpend
+  const spend = spendFromLaunch ? l.spent_usd : s.spend
+  const spendSub = spend == null ? 'ще не завантажено'
+    : !spendFromLaunch ? `Meta на ${fmtDateTime(s!.synced_at)}`
+    : l.spent_synced_at ? `Meta на ${fmtDateTime(l.spent_synced_at)}` : 'з Google Sheets'
   const clicks = s?.link_clicks ?? null
   const purchases = s?.purchases ?? null
   const impressions = s?.impressions ?? null
+  // Ціна кліку/покупки — за витратами того ж часу, що й кліки (не змішуємо новіші витрати зі старими кліками)
+  const metaSpend = s?.spend ?? null
+  const mt = (n: number | null, fmt: (n: number) => string = v => fmtNum(v)) => metricText(n, meta.state, fmt)
+  const zeroNote = (n: number | null, what: string) => n === 0 && meta.state === 'ok' ? `справжній нуль: Meta не зафіксувала ${what}` : undefined
+  const partialNote = meta.state === 'partial' ? 'дані неповні — див. «Джерела даних»' : meta.state === 'missing' ? 'з Meta ще не завантажено' : undefined
   const until = daysUntil(l.event_date)
   const url = adsManagerUrl(l)
   const reps = reports.byLaunch.get(l.id) ?? []
   const detail = l.tickets_detail
+  // Реклама на проданий квиток: витрати всіх запусків цієї події / продані квитки (без «у реалізації»)
+  const tix = eventPerTicket(l, byEvent)
   const updateSales = async () => {
     const res = await card.refreshSales()
     if (!res) return
     setToast(res.launch
-      ? `Продажі оновлено: ${fmtNum(res.launch.qty)} шт${res.launch.from != null && res.launch.from !== res.launch.qty ? ` (було ${fmtNum(res.launch.from)})` : ''}`
+      ? `Продажі оновлено: разом у звіті ${fmtNum(res.launch.qty)} шт${res.launch.from != null && res.launch.from !== res.launch.qty ? ` (було ${fmtNum(res.launch.from)})` : ''}`
       : 'Події не знайдено у звіті продажів')
     onChanged?.()
   }
@@ -186,22 +208,43 @@ export default function LaunchCard({ launch, loading, reports, canEdit, onBack, 
         ))}
       </section>
 
+      <section className="lc-sources card" aria-label="Джерела даних">
+        <span className="lc-sources-title">Джерела даних</span>
+        <Source name="Meta" info={meta} />
+        <Source name="Продажі Karabas" info={sales} />
+        <Source name="Google Sheets" info={sheets} />
+      </section>
+
       <section className="lc-kpis">
-        <Kpi label="Витрачено" value={fmtUsdCents(spend)} sub={l.total_budget ? `з бюджету ${fmtUsd(l.total_budget)}` : l.daily_budget ? `${fmtUsd(l.daily_budget)} / день` : undefined} />
-        <Kpi label="Кліки по посиланню" value={fmtNum(clicks)} sub={clicks && spend ? `${fmtUsdCents(spend / clicks)} за клік` : undefined} />
-        <Kpi label="Конверсії (покупки)" value={fmtNum(purchases)} sub={purchases && spend ? `${fmtUsdCents(spend / purchases)} за покупку` : 'покупки на сайті з Meta'} accent={!!purchases} />
+        <Kpi label="Витрачено" value={spend == null ? 'не завантажено' : fmtUsdCents(spend)} muted={spend == null}
+          sub={[l.total_budget ? `з бюджету ${fmtUsd(l.total_budget)}` : l.daily_budget ? `${fmtUsd(l.daily_budget)} / день` : null, spendSub].filter(Boolean).join(' · ')} />
+        <Kpi label="Кліки по посиланню" {...mt(clicks)}
+          sub={clicks && metaSpend ? `${fmtUsdCents(metaSpend / clicks)} за клік` : zeroNote(clicks, 'кліків') ?? partialNote} />
+        <Kpi label="Конверсії (покупки)" {...mt(purchases)}
+          sub={purchases && metaSpend ? `${fmtUsdCents(metaSpend / purchases)} за покупку` : zeroNote(purchases, 'покупок із реклами') ?? partialNote ?? 'покупки на сайті з Meta'} accent={!!purchases} />
         <Kpi
           label="Квитків продано"
-          value={l.tickets_sold != null ? fmtNum(l.tickets_sold) : '—'}
-          sub={l.tickets_sold == null ? 'події немає у звіті продажів'
-            : [lastSnap?.ticketsDelta != null ? `${lastSnap.ticketsDelta >= 0 ? '+' : '−'}${fmtNum(Math.abs(lastSnap.ticketsDelta))} за ${lastSnap.deltaDays > 1 ? days(lastSnap.deltaDays) : 'добу'}` : null,
+          value={l.tickets_sold != null ? fmtNum(soldOf(l)) : sales.state === 'loading' ? '…' : sales.state === 'none' ? 'немає у звіті' : 'не завантажено'}
+          muted={l.tickets_sold == null}
+          sub={l.tickets_sold == null ? (sales.state === 'none' ? 'це не нуль: подію не знайдено у звітах продажів' : 'звіт продажів ще не завантажено')
+            : [soldOf(l) === 0 ? 'справжній нуль за звітом' : null, sales.state === 'partial' ? 'останній звіт цю подію не містив' : null,
+               reservedOf(l) ? `ще ${fmtNum(reservedOf(l))} у реалізації` : null,
+               tix.perTicket ? `≈ ${fmtUsdCents(tix.perTicket)} реклами на квиток` : null,
+               lastSnap?.ticketsDelta != null ? `${lastSnap.ticketsDelta >= 0 ? '+' : '−'}${fmtNum(Math.abs(lastSnap.ticketsDelta))} за ${lastSnap.deltaDays > 1 ? days(lastSnap.deltaDays) : 'добу'}` : null,
                l.tickets_detail?.sum ? `${fmtNum(Math.round(l.tickets_detail.sum))} грн` : null,
                l.tickets_detail?.by === 'moved' ? `у звіті дата ${fmtDate(l.tickets_detail.report_date, true)}` : null,
-               l.tickets_synced_at ? `звіт на ${fmtDateTime(l.tickets_synced_at)}` : null].filter(Boolean).join(' · ')}
-          title={l.tickets_detail?.sessions.map(x => `${x.session}: ${fmtNum(x.qty)} шт (продано ${fmtNum(x.sold)}, у реалізації ${fmtNum(x.reserved)})`).join('\n')}
+               ].filter(Boolean).join(' · ')}
+          title={[
+            ...(l.tickets_detail?.sessions ?? []).map(x => `${x.session}: продано ${fmtNum(x.sold)}, у реалізації ${fmtNum(x.reserved)}, разом ${fmtNum(x.qty)}`),
+            'Рахуються лише фактично продані квитки; «у реалізації» ще не продані.',
+            'Реклама на квиток — витрати на рекламу / усі продані квитки події (з будь-якого каналу); це не ціна покупки, атрибутованої Meta (вона — у «Конверсії»).',
+            tix.perTicket && tix.event ? `Реклама на квиток: витрати ${tix.event.launches > 1 ? `усіх ${tix.event.launches} запусків події` : 'запуску'} ${fmtUsdCents(tix.event.spent)} / ${fmtNum(tix.event.sold)} продано` : null,
+          ].filter(Boolean).join('\n')}
         />
-        <Kpi label="Покази" value={fmtNum(impressions)} sub={s?.reach ? `охоплення ${fmtNum(s.reach)}` : undefined} />
-        <Kpi label="CTR по посиланню" value={clicks && impressions ? `${fmtNum((clicks / impressions) * 100, 2)}%` : '—'} sub={impressions && spend ? `CPM ${fmtUsdCents((spend / impressions) * 1000)}` : undefined} />
+        <Kpi label="Покази" {...mt(impressions)} sub={s?.reach ? `охоплення ${fmtNum(s.reach)}` : zeroNote(impressions, 'показів') ?? partialNote} />
+        <Kpi label="CTR по посиланню"
+          {...(clicks != null && impressions ? { value: `${fmtNum((clicks / impressions) * 100, 2)}%`, muted: false } : impressions === 0 ? { value: '—', muted: true } : mt(null))}
+          sub={impressions && s?.spend ? `CPM ${fmtUsdCents((s.spend / impressions) * 1000)}` : impressions === 0 ? 'показів не було' : partialNote} />
       </section>
 
       <section className="card lc-section">
@@ -243,8 +286,8 @@ export default function LaunchCard({ launch, loading, reports, canEdit, onBack, 
                   <thead>
                     <tr>
                       <th>День</th><th className="num">Витрати</th><th className="num">Покази</th><th className="num">Охоплення</th><th className="num">Кліки</th><th className="num">Покупки</th>
-                      <th className="num" title="Скільки квитків продано за день: різниця між знімками звіту продажів">Квитків за день</th>
-                      <th className="num" title="«Разом, шт» у звіті продажів на цей день (продано + у реалізації)">Квитків усього</th>
+                      <th className="num" title="Скільки квитків продано за день: різниця між знімками звіту продажів (лише продані, без «у реалізації»)">Квитків за день</th>
+                      <th className="num" title="Продано квитків на цей день за звітом продажів (без «у реалізації»)">Продано всього</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -256,7 +299,7 @@ export default function LaunchCard({ launch, loading, reports, canEdit, onBack, 
                         <td className="num">{fmtNum(d.reach)}</td>
                         <td className="num">{fmtNum(d.link_clicks)}</td>
                         <td className="num">{fmtNum(d.purchases)}</td>
-                        <td className="num" title={d.deltaDays > 1 ? `Приріст за ${days(d.deltaDays)} (між знімками був пропуск)` : undefined}>
+                        <td className="num" title={[d.deltaDays > 1 ? `Приріст за ${days(d.deltaDays)} (між знімками був пропуск)` : null, d.ticketsDelta != null && d.ticketsDelta < 0 ? 'Коригування: проданих квитків у звіті стало менше (повернення окремо не підтверджене)' : null].filter(Boolean).join('\n') || undefined}>
                           {d.ticketsDelta == null ? <span className="muted">—</span> : <b className="t-delta">{d.ticketsDelta > 0 ? '+' : ''}{fmtNum(d.ticketsDelta)}{d.deltaDays > 1 ? '*' : ''}</b>}
                         </td>
                         <td className="num">{d.tickets == null ? <span className="muted">—</span> : fmtNum(d.tickets)}</td>
@@ -424,13 +467,28 @@ export default function LaunchCard({ launch, loading, reports, canEdit, onBack, 
   )
 }
 
-function Kpi({ label, value, sub, accent, title }: { label: string; value: string; sub?: string; accent?: boolean; title?: string }) {
+function Kpi({ label, value, sub, accent, title, muted }: { label: string; value: string; sub?: string; accent?: boolean; title?: string; muted?: boolean }) {
   return (
     <div className={'card kpi' + (accent ? ' accent' : '')} title={title || undefined}>
       <span className="kpi-label">{label}</span>
-      <span className="kpi-value">{value}</span>
+      <span className={'kpi-value' + (muted ? ' kpi-nodata' : '')}>{value}</span>
       {sub && <span className="kpi-sub">{sub}</span>}
     </div>
+  )
+}
+
+const STATE_LABEL: Record<DataState, string> = { ok: 'актуально', partial: 'неповні', missing: 'немає даних', none: 'немає', loading: 'оновлюю' }
+const STATE_ICON: Record<DataState, 'check' | 'alert' | 'refresh' | 'close'> = { ok: 'check', partial: 'alert', missing: 'close', none: 'close', loading: 'refresh' }
+/** Одне джерело даних: назва, стан (іконка + слово, не лише колір) і свіжість. */
+function Source({ name, info }: { name: string; info: SourceInfo }) {
+  return (
+    <span className={`lc-src lc-src-${info.state}`} title={info.detail}>
+      <Icon name={STATE_ICON[info.state]} size={14} className={info.state === 'loading' ? 'spin' : undefined} />
+      <b>{name}</b>
+      <span className="lc-src-state">{STATE_LABEL[info.state]}</span>
+      <span className="lc-src-text">{info.text}</span>
+      {info.detail && info.state !== 'ok' && <span className="lc-src-detail">{info.detail}</span>}
+    </span>
   )
 }
 

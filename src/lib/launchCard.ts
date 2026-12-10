@@ -275,11 +275,12 @@ export function mergeDays(spend: DailyStat[], snaps: TicketSnapshot[]): DayRow[]
     const gap: number = prev ? Math.round((Date.parse(day) - Date.parse(prev.day)) / 86400_000) : 0
     out.push({
       ...(bySpend.get(day) ?? EMPTY_DAY(day)),
-      tickets: s ? s.tickets_sold : null,
-      ticketsDelta: s && prev ? s.tickets_sold - prev.qty : null,
+      // Лише фактично продані (без «у реалізації»)
+      tickets: s ? s.sold : null,
+      ticketsDelta: s && prev ? s.sold - prev.qty : null,
       deltaDays: s && prev ? gap : 0,
     })
-    if (s) prev = { day, qty: s.tickets_sold }
+    if (s) prev = { day, qty: s.sold }
   }
   return out
 }

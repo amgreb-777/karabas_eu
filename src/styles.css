@@ -490,6 +490,7 @@ th.num .th-btn { justify-content: flex-end; }
 .grid-table .end-plan .plan-tag { margin-left: 0; }
 .plan-tag.warn { background: var(--warning-bg); color: var(--warning); border-color: color-mix(in srgb, var(--warning) 45%, transparent); }
 .tickets { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.t-res { margin-left: 4px; font-size: 11px; color: var(--text-3); font-weight: 450; }
 .plan-tag { display: inline-block; margin-left: 4px; font-size: 11px; font-weight: 600; padding: 1px 6px; border-radius: 6px; background: var(--surface-2); color: var(--text-2); border: 1px dashed var(--border-strong, var(--border)); }
 .pill { display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 10px; border-radius: 99px; border: 1px solid transparent;
   font-size: 12px; font-weight: 600; cursor: pointer; white-space: nowrap; }
@@ -1112,3 +1113,27 @@ a.no-link:hover { border-bottom-style: solid; }
   .export-txt b { font-size: 15px; }
   .export-txt small { font-size: 13px; }
 }
+
+/* Рядок активних фільтрів над таблицею «Запуски» */
+.active-filters { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 0 0 12px; padding: 8px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-2, var(--surface)); font-size: 13px; }
+.active-filters > span { flex: 1 1 260px; min-width: 0; }
+.active-filters.from-dash { border-color: color-mix(in srgb, var(--accent) 40%, var(--border)); }
+.filter-bar .filter-open { margin-left: auto; gap: 6px; }
+.ds-cmp-hint { flex-basis: 100%; text-align: right; }
+@media (max-width: 720px) { .ds-cmp-hint { text-align: left; } }
+
+/* Картка: джерела даних і стан кожного (іконка + слово, не лише колір) */
+.lc-sources { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px 18px; padding: 10px 14px; font-size: 12.5px; }
+.lc-sources-title { color: var(--text-2); font-weight: 600; flex-basis: 100%; }
+.lc-src { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; color: var(--text-2); min-width: 0; }
+.lc-src b { color: var(--text); font-weight: 600; }
+.lc-src-state { font-weight: 600; padding: 1px 6px; border-radius: 999px; background: var(--surface-2); }
+.lc-src-ok svg, .lc-src-ok .lc-src-state { color: var(--good); }
+.lc-src-ok .lc-src-state { background: var(--good-soft); }
+.lc-src-partial svg, .lc-src-partial .lc-src-state { color: var(--warning); }
+.lc-src-partial .lc-src-state { background: var(--warning-bg); }
+.lc-src-missing svg, .lc-src-none svg, .lc-src-missing .lc-src-state, .lc-src-none .lc-src-state { color: var(--text-3); }
+.lc-src-text { color: var(--text-3); font-variant-numeric: tabular-nums; }
+.lc-src-detail { flex-basis: 100%; color: var(--text-3); font-size: 12px; }
+.kpi-value.kpi-nodata { font-size: 17px; font-weight: 600; color: var(--text-3); padding-top: 7px; }
+@media (max-width: 640px) { .lc-src { flex-basis: 100%; } }

@@ -4,6 +4,7 @@ import type { Launch, LaunchDraft } from '../types'
 import { metaShort, showEnd } from '../lib/metaStatus'
 import { urlKey } from '../lib/urlSearch'
 import { parseTerms, termMatches } from '../lib/search'
+import { eventPerTicket, reservedOf, salesByEvent, soldOf, ticketTotals } from '../lib/tickets'
 import { adsManagerUrl, daysUntil, download, eventTimeSource, fmtDate, fmtDateTime, fmtNum, fmtUsd, fmtUsdCents, launchNo, monthKey, monthLabel, needsReport, TEATR_SOURCE, toCsv, todayISO } from '../lib/format'
 import { Icon } from '../components/Icon'
 import LaunchEditor from '../components/LaunchEditor'
@@ -29,6 +30,14 @@ export interface LaunchesIntent {
   status?: string
   period?: Period
   flag?: '' | 'not_launched' | 'not_reported'
+  /** Фільтри дашборда, які переносяться в таблицю */
+  src?: '' | 'main' | 'teatr'
+  type?: string
+  city?: string
+  /** Місяць запуску (yyyy-mm) */
+  startMonth?: string
+  /** Перехід кнопкою з дашборда: рік і кількість запусків, які там було видно */
+  fromDashboard?: { year: string; count: number }
 }
 
 interface Props {
@@ -87,11 +96,13 @@ export default function Launches({ rows: allRows, loading, canEdit, update, crea
   const [q, setQ] = useState('')
   const year = String(LAUNCHES_YEAR)
   const [status, setStatus] = useState<string>(intent?.status ?? (intent?.openId ? '' : prefs.status ?? ''))
-  const [type, setType] = useState<string>(prefs.type ?? '')
-  const [city, setCity] = useState<string>('')
-  const [src, setSrc] = useState<'' | 'main' | 'teatr'>(intent?.openId || intent?.flag !== undefined ? '' : prefs.src ?? '')
+  const [type, setType] = useState<string>(intent?.type ?? (intent?.fromDashboard ? '' : prefs.type ?? ''))
+  const [city, setCity] = useState<string>(intent?.city ?? '')
+  const [src, setSrc] = useState<'' | 'main' | 'teatr'>(intent?.src ?? (intent?.openId || intent?.flag !== undefined ? '' : prefs.src ?? ''))
   const [month, setMonth] = useState<string>('')
-  const [startMonth, setStartMonth] = useState<string>('')
+  const [startMonth, setStartMonth] = useState<string>(intent?.startMonth ?? '')
+  /** Банер «відкрито з дашборда» — доки користувач його не закрив */
+  const [fromDash, setFromDash] = useState(intent?.fromDashboard ?? null)
   /** Час події: '' — будь-який, day / evening / none — період, «18:00» — точний час сеансу. */
   const [etime, setEtime] = useState<string>('')
   const [hasRep, setHasRep] = useState<'' | 'with' | 'without'>('')
@@ -195,6 +206,7 @@ export default function Launches({ rows: allRows, loading, canEdit, update, crea
         : key === 'meta_status' ? metaShort(r.meta_status)?.label ?? null
         : key === 'event_time' ? sessionTimes(r)[0] ?? null
         : key === 'event_date' ? (r.event_date ? `${r.event_date} ${sessionTimes(r)[0] ?? '99:99'}` : null)
+        : key === 'tickets_sold' ? soldOf(r)
         : (r[key] as string | number | null)
     out.sort((a, b) => {
       const av = val(a)
@@ -214,18 +226,19 @@ export default function Launches({ rows: allRows, loading, canEdit, update, crea
 
   const pages = Math.max(1, Math.ceil(filtered.length / pageSize))
   const visible = filtered.slice(page * pageSize, page * pageSize + pageSize)
+  // Продажі по подіях з усіх запусків: квитки події — один раз, витрати — усіх її запусків
+  const byEvent = useMemo(() => salesByEvent(rows), [rows])
   const sums = useMemo(
     () => ({
       total: filtered.reduce((s, r) => s + (r.total_budget ?? 0), 0),
       spent: filtered.reduce((s, r) => s + (r.spent_usd ?? 0), 0),
-      tickets: filtered.reduce((s, r) => s + (r.tickets_sold ?? 0), 0),
-      ticketEvents: filtered.filter(r => r.tickets_sold != null).length,
+      // Квитки: лише продані (без «у реалізації»), кожна подія один раз; витрати — усіх запусків події
+      tix: ticketTotals(filtered),
       // Шкала смужки продажів — 90-й перцентиль, щоб один рекордний концерт не робив усі смужки крихітними
       maxTickets: (() => {
-        const t = filtered.map(r => r.tickets_sold ?? 0).filter(n => n > 0).sort((a, b) => a - b)
+        const t = filtered.map(r => soldOf(r) ?? 0).filter(n => n > 0).sort((a, b) => a - b)
         return t.length ? t[Math.floor((t.length - 1) * 0.9)] : 0
       })(),
-      ticketSpent: filtered.reduce((s, r) => s + (r.tickets_sold ? r.spent_usd ?? 0 : 0), 0),
       active: filtered.filter(r => r.status === 'в показе').length,
       // Витрати проти запланованого бюджету — лише по запусках, де бюджет відомий
       ...filtered.reduce((a, r) => {
@@ -325,21 +338,25 @@ export default function Launches({ rows: allRows, loading, canEdit, update, crea
   const ticketsCell = (r: Launch) => {
     if (r.tickets_sold == null) return <span className="muted" title="Події немає у звіті продажів">—</span>
     const t = r.tickets_detail
+    const sold = soldOf(r) ?? 0
+    const res = reservedOf(r)
+    const { perTicket, event } = eventPerTicket(r, byEvent)
     const tip = [
-      ...(t?.sessions ?? []).map(x => `${x.session}: ${fmtNum(x.qty)} шт (продано ${fmtNum(x.sold)}, у реалізації ${fmtNum(x.reserved)})`),
-      t?.sum ? `Разом: ${fmtNum(Math.round(t.sum))} грн` : null,
+      `Продано: ${fmtNum(sold)} шт${res ? ` · у реалізації: ${fmtNum(res)} шт · разом у звіті: ${fmtNum(r.tickets_sold)} шт` : ''}`,
+      ...(t?.sessions ?? []).map(x => `${x.session}: продано ${fmtNum(x.sold)}, у реалізації ${fmtNum(x.reserved)}, разом ${fmtNum(x.qty)}`),
+      t?.sum ? `Сума: ${fmtNum(Math.round(t.sum))} грн` : null,
       t?.by === 'moved' ? `Увага: у звіті продажів дата події ${fmtDate(t.report_date)}` : null,
       r.tickets_synced_at ? `Звіт продажів Karabas на ${fmtDateTime(r.tickets_synced_at)}` : null,
+      perTicket ? `Реклама на 1 проданий квиток: ≈ ${fmtUsdCents(perTicket)}${event && event.launches > 1 ? ` (витрати всіх ${event.launches} запусків події ${fmtUsdCents(event.spent)} / ${fmtNum(event.sold)} продано)` : ''}` : null,
     ].filter(Boolean).join('\n')
-    const perTicket = r.spent_usd && r.tickets_sold ? r.spent_usd / r.tickets_sold : null
-    const full = [tip, perTicket ? `Реклама на 1 квиток: ≈ ${fmtUsdCents(perTicket)}` : null].filter(Boolean).join('\n')
     return (
-      <span className="cell-bar tickets" title={full}>
+      <span className="cell-bar tickets" title={tip}>
         <span>
-          {fmtNum(r.tickets_sold)}
+          {fmtNum(sold)}
+          {res > 0 && <small className="t-res">+{fmtNum(res)}</small>}
           {t?.by === 'moved' && <span className="plan-tag warn">{fmtDate(t.report_date, true)}</span>}
         </span>
-        {sums.maxTickets > 0 && <InfoBar ratio={r.tickets_sold / sums.maxTickets} tone="good" label={`${fmtNum(r.tickets_sold)} квитків; повна смужка — від ${fmtNum(sums.maxTickets)}`} />}
+        {sums.maxTickets > 0 && <InfoBar ratio={sold / sums.maxTickets} tone="good" label={`${fmtNum(sold)} квитків продано; повна смужка — від ${fmtNum(sums.maxTickets)}`} />}
       </span>
     )
   }
@@ -596,6 +613,23 @@ export default function Launches({ rows: allRows, loading, canEdit, update, crea
         {(activeFilters > 0 || q) && <button className="btn ghost small" onClick={resetFilters}>Скинути все</button>}
       </div>
 
+      {/* Активні фільтри видно завжди (навіть коли панель фільтрів згорнута) — щоб не експортувати зайві рядки */}
+      {(activeFilters > 0 || q.trim() || fromDash) && (
+        <div className={'active-filters' + (fromDash ? ' from-dash' : '')} role="status">
+          <Icon name="filter" size={15} />
+          <span>
+            {fromDash && <b>З дашборда · </b>}
+            {filterLabels().length ? <>Фільтри: {filterLabels().join(' · ')}</> : 'Без фільтрів'}
+            <span className="muted"> — показано {fmtNum(filtered.length)} з {fmtNum(rows.length)} запусків</span>
+            {fromDash && fromDash.count !== filtered.length && (
+              <span className="muted"> (на дашборді було {fmtNum(fromDash.count)}{fromDash.year !== String(LAUNCHES_YEAR) ? `; таблиця показує лише ${LAUNCHES_YEAR} рік, а на дашборді обрано ${fromDash.year || 'усі роки'}` : ''})</span>
+            )}
+          </span>
+          {(activeFilters > 0 || q.trim()) && <button className="btn ghost small" onClick={() => { resetFilters(); setFromDash(null) }}>Скинути</button>}
+          {fromDash && !(activeFilters > 0 || q.trim()) && <button className="btn ghost small" onClick={() => setFromDash(null)} aria-label="Закрити">Закрити</button>}
+        </div>
+      )}
+
       <div className="stat-tiles" aria-label="Підсумки за відфільтрованими запусками">
         <div className="stat-tile compact" title="Скільки подій зараз у показі (статус «в показі») серед відфільтрованих">
           <span className="st-label">У показі</span>
@@ -607,12 +641,18 @@ export default function Launches({ rows: allRows, loading, canEdit, update, crea
           <InfoBar ratio={sums.budget ? sums.budgetSpent / sums.budget : 0} tone={sums.budget && sums.budgetSpent > sums.budget * 1.02 ? 'over' : undefined} label="Частка використаного бюджету" />
           <span className="st-note">{sums.budget ? `${Math.round((sums.budgetSpent / sums.budget) * 100)}% запланованого бюджету` : 'бюджети не вказані'}</span>
         </div>
-        <div className="stat-tile" title={lastSales ? `Звіт продажів Karabas на ${fmtDateTime(lastSales)}` : 'Продажі ще не підтягнуті — натисніть «Оновити продажі»'}>
+        <div className="stat-tile" title={[
+          `Фактично продано ${fmtNum(sums.tix.sold)} квитків по ${fmtNum(sums.tix.events)} подіях.`,
+          sums.tix.reserved ? `Ще у реалізації (не продані, у підсумок і вартість квитка не входять): ${fmtNum(sums.tix.reserved)}; разом у звітах: ${fmtNum(sums.tix.total)}.` : null,
+          'Квитки події рахуються один раз, навіть якщо на неї кілька запусків; реклама на квиток — витрати всіх запусків подій з продажами / продані квитки.',
+          'Це не ціна покупки, атрибутованої Meta: у знаменнику всі продані квитки події з будь-якого каналу.',
+          lastSales ? `Звіт продажів Karabas на ${fmtDateTime(lastSales)}` : 'Продажі ще не підтягнуті — натисніть «Оновити продажі»',
+        ].filter(Boolean).join('\n')}>
           <span className="st-label">Квитків продано</span>
-          <b className="st-value">{fmtNum(sums.tickets)}</b>
-          <InfoBar ratio={filtered.length ? sums.ticketEvents / filtered.length : 0} tone="good" label={`Дані продажів є для ${sums.ticketEvents} з ${filtered.length} запусків`} />
+          <b className="st-value">{fmtNum(sums.tix.sold)}</b>
+          <InfoBar ratio={filtered.length ? sums.tix.launches / filtered.length : 0} tone="good" label={`Дані продажів є для ${sums.tix.launches} з ${filtered.length} запусків`} />
           <span className="st-note">
-            {sums.ticketSpent && sums.tickets ? `≈ ${fmtUsdCents(sums.ticketSpent / sums.tickets)} реклами на квиток` : `продажі по ${fmtNum(sums.ticketEvents)} з ${fmtNum(filtered.length)}`}
+            {sums.tix.perTicket ? `≈ ${fmtUsdCents(sums.tix.perTicket)} реклами на проданий квиток` : `продажі по ${fmtNum(sums.tix.launches)} з ${fmtNum(filtered.length)}`}
           </span>
         </div>
       </div>
@@ -649,7 +689,7 @@ export default function Launches({ rows: allRows, loading, canEdit, update, crea
               <Th k="daily_budget" className="num" tip="Добовий бюджет групи, $">Добовий</Th>
               <Th k="total_budget" className="num" tip="Загальний бюджет на весь період, $">Загальний</Th>
               <Th k="spent_usd" className="num" tip={"Фактичні витрати з Meta, $.\nСмужка — частка використаного бюджету (загального або добовий × дні показів); жовта — перевитрата"}>Витрати META</Th>
-              <Th k="tickets_sold" className="num th-wrap" tip={"Продано квитків на подію за звітами Karabas («Разом, шт»).\nСмужка — порівняно з топ-10% продажів серед показаних рядків (повна смужка)"}>Квитків продано</Th>
+              <Th k="tickets_sold" className="num th-wrap" tip={"Продано квитків на подію за звітами Karabas — лише фактично продані.\n«+N» — ще у реалізації (не продані), у вартість квитка не входять.\nСмужка — порівняно з топ-10% продажів серед показаних рядків (повна смужка)"}>Квитків продано</Th>
               <th className="c-check">Запуск</th>
               <th className="c-check">Звіт</th>
               <th className="c-rep" title="Посилання на групу оголошень в Ads Manager">Кабінет</th>
@@ -742,7 +782,7 @@ export default function Launches({ rows: allRows, loading, canEdit, update, crea
                   {r.daily_budget != null && <>{fmtUsd(r.daily_budget)}<small>/д</small></>}
                   {r.total_budget != null && <> {fmtUsd(r.total_budget)}<small> заг.</small></>}
                   {r.spent_usd != null && <> · {fmtUsd(r.spent_usd)}<small> витр.</small></>}
-                  {r.tickets_sold != null && <> · {fmtNum(r.tickets_sold)}<small> квит.</small></>}
+                  {r.tickets_sold != null && <> · {fmtNum(soldOf(r))}<small> квит.</small></>}
                 </span>
                 <span className="checks" onClick={e => e.stopPropagation()}>
                   <label><input type="checkbox" checked={r.is_launched} disabled={!canEdit} onChange={e => quick(r, { is_launched: e.target.checked })} />Запуск</label>
