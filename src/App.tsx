@@ -12,24 +12,26 @@ import Team from './pages/Team'
 import Activity from './pages/Activity'
 import Dynamics from './pages/Dynamics'
 import Help from './pages/Help'
+import Settings from './pages/Settings'
 import { logSessionStart } from './lib/activity'
 import SetPassword from './pages/SetPassword'
 import { Icon } from './components/Icon'
 import { THEME_LABEL, useTheme } from './lib/theme'
 
-type Tab = 'dashboard' | 'dynamics' | 'launches' | 'team' | 'activity' | 'help'
+type Tab = 'dashboard' | 'dynamics' | 'launches' | 'team' | 'activity' | 'settings' | 'help'
 const TABS: { id: Tab; label: string; short?: string; icon: Parameters<typeof Icon>[0]['name'] }[] = [
   { id: 'dashboard', label: 'Дашборд', icon: 'chart' },
   { id: 'dynamics', label: 'Динаміка помісячно', short: 'Динаміка', icon: 'trend' },
   { id: 'launches', label: 'Запуски', icon: 'table' },
   { id: 'team', label: 'Команда', icon: 'users' },
   { id: 'activity', label: 'Журнал', icon: 'activity' },
+  { id: 'settings', label: 'Налаштування', short: 'Налашт.', icon: 'settings' },
   { id: 'help', label: 'Довідка', icon: 'help' },
 ]
 /** На телефоні довідка відкривається кнопкою «?» у шапці, а не з нижнього меню */
 const DESKTOP_ONLY_TABS: Tab[] = ['help']
-/** Журнал дій бачить лише власник */
-const OWNER_TABS: Tab[] = ['activity']
+/** Журнал дій і налаштування бачить лише власник */
+const OWNER_TABS: Tab[] = ['activity', 'settings']
 
 function readTab(): Tab {
   const h = window.location.hash.replace('#', '')
@@ -197,7 +199,9 @@ export default function App() {
             </div>
           </>
         ) : current === 'help' ? (
-          <Help onGo={t => go(t)} />
+          <Help onGo={t => go(t)} isOwner={role === 'owner'} />
+        ) : current === 'settings' ? (
+          <Settings />
         ) : current === 'activity' ? (
           <Activity myId={session.user.id} user={activityUser} onUserChange={setActivityUser} onOpenLaunch={id => go('launches', { openId: id })} />
         ) : (

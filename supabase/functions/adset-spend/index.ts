@@ -16,7 +16,13 @@ const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { ...cors, 'Content-Type': 'application/json' } })
 
 const GRAPH = `https://graph.facebook.com/${Deno.env.get('META_API_VERSION') ?? 'v26.0'}`
-const ACCOUNTS = ['2561727168288', '1065768749678462']
+/** Активні кабінети з налаштувань робочого простору (сторінка «Налаштування» → таблиця ad_accounts). */
+// deno-lint-ignore no-explicit-any
+async function activeAccounts(admin: any): Promise<string[]> {
+  const { data, error } = await admin.from('ad_accounts').select('id').eq('active', true).order('position').order('id')
+  if (error) throw new Error('Не вдалося прочитати кабінети з налаштувань: ' + error.message)
+  return (data ?? []).map((a: { id: string }) => a.id)
+}
 const TZ = 'Europe/Kyiv'
 const CACHE_MS = 30 * 60_000
 const DAY = 86_400_000
@@ -69,7 +75,7 @@ Deno.serve(async req => {
   async function cached() {
     const out: Row[] = []
     for (let from = 0; ; from += 1000) {
-      const { data, error } = await admin.from('adset_spend').select('*').gte('day', since).lte('day', until)
+      const { data, error } = await admin.from('adset_spend').select('*').in('account_id', ACCOUNTS).gte('day', since).lte('day', until)
         .order('day').order('adset_id').range(from, from + 999)
       if (error) throw new Error(error.message)
       out.push(...(data as Row[]))
@@ -78,7 +84,10 @@ Deno.serve(async req => {
     return out
   }
 
+  let ACCOUNTS: string[] = []
   try {
+    ACCOUNTS = await activeAccounts(admin)
+    if (!ACCOUNTS.length) return json({ ok: false, error: 'Не додано жодного рекламного кабінету — додайте його в «Налаштуваннях»' })
     if (!force) {
       const rows = await cached()
       const days = (Date.parse(until) - Date.parse(since)) / DAY + 1
@@ -121,12 +130,15 @@ Deno.serve(async req => {
     })))
     const rows = parts.flat()
     // Перезаписуємо діапазон цілком: група, витрати якої Meta скоригувала до нуля, не повинна лишитися в кеші
-    const { error: delErr } = await admin.from('adset_spend').delete().gte('day', since).lte('day', until)
+    const { error: delErr } = await admin.from('adset_spend').delete().in('account_id', ACCOUNTS).gte('day', since).lte('day', until)
     if (delErr) throw new Error(delErr.message)
     for (let i = 0; i < rows.length; i += 1000) {
       const { error } = await admin.from('adset_spend').upsert(rows.slice(i, i + 1000))
       if (error) throw new Error(error.message)
     }
+    // Попутно запам'ятовуємо кабінет кожної групи — для посилань на Ads Manager і оновлення витрат
+    const pairs = [...new Map(rows.map(r => [r.adset_id, { adset_id: r.adset_id, account_id: r.account_id }])).values()]
+    for (let i = 0; i < pairs.length; i += 1000) await admin.from('adset_accounts').upsert(pairs.slice(i, i + 1000), { onConflict: 'adset_id', ignoreDuplicates: true })
     return json({ ok: true, cached: false, since, until, rows })
   } catch (e) {
     const msg = (e as Error).message

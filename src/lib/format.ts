@@ -1,6 +1,7 @@
 import type { Launch } from '../types'
 import { kyivDate } from './metaStatus'
 import { reservedOf, soldOf } from './tickets'
+import { accountFor } from './accounts'
 
 export const MONTHS_SHORT = ['січ', 'лют', 'бер', 'квіт', 'трав', 'черв', 'лип', 'серп', 'вер', 'жовт', 'лист', 'груд']
 export const MONTHS_FULL = ['Січень', 'Лютий', 'Березень', 'Квітень', 'Травень', 'Червень', 'Липень', 'Серпень', 'Вересень', 'Жовтень', 'Листопад', 'Грудень']
@@ -76,22 +77,15 @@ export function campaignName(l: Partial<Launch>): string {
   return [l.campaign_type ?? '', l.city ?? '', fmtDate(l.event_date ?? null).replace('—', ''), l.event_name ?? ''].join(' / ')
 }
 
-/** Рекламні кабінети: старі ID груп (13–14 цифр) — «Karabas», нові 18-значні 1202…0409 — другий кабінет. */
-function adsAccount(id: string): [act: string, biz: string] | null {
-  if (/^1202\d{14}$/.test(id)) return ['1065768749678462', '913433918767137']
-  if (/^\d{13,14}$/.test(id)) return ['2561727168288', '1224174387620852']
-  return null
-}
-
 /** Посилання на групу оголошень в Ads Manager; збережене — пріоритетніше, якщо воно на той самий ad set. */
-export function adsManagerUrl(l: Pick<Launch, 'adset_id' | 'ads_manager_url'> | Partial<Launch>): string | null {
+export function adsManagerUrl(l: Pick<Launch, 'adset_id' | 'ads_manager_url' | 'ad_account_id'> | Partial<Launch>): string | null {
   const id = (l.adset_id ?? '').trim()
   const saved = (l.ads_manager_url ?? '').trim() || null
   if (saved && (!id || saved.includes(id))) return saved
-  const acc = id ? adsAccount(id) : null
+  const acc = id ? accountFor(id, l.ad_account_id) : null
   if (!acc) return saved
   return (
-    `https://adsmanager.facebook.com/adsmanager/manage/adsets?act=${acc[0]}&business_id=${acc[1]}` +
+    `https://adsmanager.facebook.com/adsmanager/manage/adsets?act=${acc.id}${acc.business_id ? `&business_id=${acc.business_id}` : ''}` +
     `&date=2023-10-30_${todayISO()}%2Cmaximum&filter_set=SEARCH_BY_CAMPAIGN_IDS-STRING_SET%1EANY%1E%5B%22${id}%22%5D&selected_adset_ids=${id}`
   )
 }

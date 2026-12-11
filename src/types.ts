@@ -11,6 +11,8 @@ export interface Launch {
   city: string | null
   event_url: string | null
   adset_id: string | null
+  /** Кабінет Meta групи — визначає сервер (таблиця adset_accounts). */
+  ad_account_id?: string | null
   ads_manager_url: string | null
   status: string
   daily_budget: number | null

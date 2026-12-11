@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { supabase } from '../supabase'
+import { adAccountsNow } from './accounts'
 
 export type AccountSpend = {
   account_id: string
@@ -12,8 +13,6 @@ export type AccountSpend = {
   synced_at: string
 }
 
-/** Порядок кабінетів: 1 — Karabas, 2 — AdsKarabas. */
-export const ACCOUNT_ORDER = ['2561727168288', '1065768749678462']
 
 /** Дата (YYYY-MM-DD) за київським часом із зсувом на days днів — як «день» у кабінетах Meta. */
 export function kyivDay(days = 0) {
@@ -26,7 +25,12 @@ export function nextMonth(month: string) {
   return m === 12 ? `${y + 1}-01-01` : `${y}-${String(m + 1).padStart(2, '0')}-01`
 }
 
-const byAccount = (a: AccountSpend, b: AccountSpend) => ACCOUNT_ORDER.indexOf(a.account_id) - ACCOUNT_ORDER.indexOf(b.account_id)
+/** Порядок кабінетів — як у «Налаштуваннях»; невідомі — в кінці. */
+const rank = (id: string) => {
+  const i = (adAccountsNow() ?? []).findIndex(a => a.id === id)
+  return i < 0 ? 999 : i
+}
+const byAccount = (a: AccountSpend, b: AccountSpend) => rank(a.account_id) - rank(b.account_id) || a.account_id.localeCompare(b.account_id)
 
 async function invoke(body: Record<string, unknown>) {
   const { data, error } = await supabase.functions.invoke('account-spend', { body })

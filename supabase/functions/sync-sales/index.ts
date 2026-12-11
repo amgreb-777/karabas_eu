@@ -3,11 +3,11 @@
 // tickets_sold = «Разом, шт» (продано + у реалізації), tickets_detail, tickets_synced_at.
 // Лише рекламований сеанс: якщо час події відомий із сайту, таблиці чи вручну (launches.event_time), беруться тільки
 // сеанси з цим часом; інші сеанси того ж дня не додаються. Без надійного часу — усі сеанси події цього дня.
-// Звітів може бути кілька: посилання — у app_settings.sales_report_urls (JSON-масив). Однакові рядки з різних звітів
-// не дублюються. Викликати можуть власник і редактори.
+// Звітів може бути кілька: посилання — у таблиці sales_report_links (сторінка «Налаштування», лише власник).
+// Однакові рядки з різних звітів не дублюються. Викликати можуть власник і редактори.
+// { "check_report_url": "…" } — власник перевіряє посилання перед додаванням (нічого не пише).
 // Тіло: {} | { "dry_run": true } — лише показати зіставлення без запису
 //       | { "launch_id": 123 } — оновити лише одну подію (кнопка в картці події)
-//       | { "add_report_url": "…" } / { "remove_report_url": "…" } — власник змінює список звітів.
 // Щодня о 9:00 за Києвом функцію викликає pg_cron (заголовок x-cron-token = app_settings.cron_token, тіло { "cron": true }).
 // Кожне оновлення пише знімок у launch_ticket_snapshots (подія · день) для майбутніх подій — з них рахуються продажі по днях.
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts'
@@ -34,7 +34,7 @@ interface SaleRow {
   reserved_sum: number
   qty: number
   sum: number
-  /** № звіту в списку app_settings.sales_report_urls */
+  /** № звіту в списку sales_report_links (за порядком додавання) */
   rep: number
 }
 interface LaunchLite {
@@ -208,29 +208,29 @@ Deno.serve(async req => {
   const onlyId = Number.isInteger(body?.launch_id) ? Number(body.launch_id) : null
   const mode: 'cron' | 'manual' | 'launch' = cronToken ? 'cron' : onlyId ? 'launch' : 'manual'
   const dry = body?.dry_run === true
-  // Список звітів (раніше — одне посилання sales_report_url)
-  const { data: settings } = await admin.from('app_settings').select('key, value').in('key', ['sales_report_urls', 'sales_report_url'])
-  let urls: string[] = []
-  try { urls = JSON.parse(settings?.find(x => x.key === 'sales_report_urls')?.value ?? '[]') } catch { urls = [] }
-  const legacy = settings?.find(x => x.key === 'sales_report_url')?.value
-  if (legacy && !urls.includes(legacy)) urls.unshift(legacy)
-
-  // Власник додає / прибирає звіт: { "add_report_url": "https://sale.karabas.com/Link.aspx?view=…" }
-  const add = body?.add_report_url, remove = body?.remove_report_url
-  if (typeof add === 'string' || typeof remove === 'string') {
+  // Перевірка посилання зі сторінки «Налаштування»: чи відкривається звіт і скільки в ньому подій
+  if (typeof body?.check_report_url === 'string') {
     if (me?.role !== 'owner') return json({ error: 'Змінювати список звітів може лише власник' }, 403)
-    if (typeof add === 'string') {
-      let u: URL
-      try { u = new URL(add) } catch { return json({ error: 'Некоректне посилання' }, 400) }
-      if (u.protocol !== 'https:' || u.hostname !== 'sale.karabas.com') return json({ error: 'Потрібне посилання на звіт sale.karabas.com' }, 400)
-      if (!urls.includes(u.toString())) urls.push(u.toString())
+    let u: URL
+    try { u = new URL(body.check_report_url.trim()) } catch { return json({ ok: false, error: 'Некоректне посилання' }) }
+    if (u.protocol !== 'https:' || u.hostname !== 'sale.karabas.com') return json({ ok: false, error: 'Потрібне посилання на звіт sale.karabas.com (https://sale.karabas.com/Link.aspx?view=…)' })
+    try {
+      const res = await fetch(u.toString(), { signal: AbortSignal.timeout(90_000), headers: { 'User-Agent': 'Mozilla/5.0 (karabas-launches)' } })
+      if (!res.ok) return json({ ok: false, error: `Звіт не відкрився: HTTP ${res.status}` })
+      const p = parseReport(await res.text(), 0)
+      if (!p.rows.length && !p.listed.length) return json({ ok: false, error: 'У звіті не знайдено таблиці з подіями — можливо, посилання застаріло' })
+      const events = new Set(p.rows.map(r => `${r.title}|${r.date}|${r.city}`)).size
+      return json({ ok: true, url: u.toString(), rows: p.rows.length, events, meta: p.meta })
+    } catch (e) {
+      return json({ ok: false, error: 'Звіт не відкрився: ' + (e as Error).message })
     }
-    if (typeof remove === 'string') urls = urls.filter(u => u !== remove)
-    const { error } = await admin.from('app_settings').upsert({ key: 'sales_report_urls', value: JSON.stringify(urls), updated_at: new Date().toISOString() })
-    if (error) return json({ error: error.message }, 500)
-    if (legacy) await admin.from('app_settings').delete().eq('key', 'sales_report_url')
   }
-  if (!urls.length) return json({ error: 'Не налаштовано жодного звіту продажів sale.karabas.com' }, 500)
+
+  // Список звітів — з «Налаштувань»
+  const { data: links, error: linksErr } = await admin.from('sales_report_links').select('url').eq('active', true).order('id')
+  if (linksErr) return json({ error: linksErr.message }, 500)
+  const urls = (links ?? []).map(l => l.url as string)
+  if (!urls.length) return json({ error: 'Не додано жодного звіту продажів — додайте посилання sale.karabas.com у «Налаштуваннях»' }, 500)
 
   const reports = await Promise.all(urls.map(async (url, i) => {
     try {
