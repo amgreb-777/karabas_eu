@@ -42,6 +42,14 @@ export interface Launch {
   /** Звідки час: sheet — таблиця teatr.org, site — сторінка karabas.com, sales — звіт продажів, manual — вручну. */
   event_time_source: 'sheet' | 'site' | 'sales' | 'manual' | null
   meta_comment: string | null
+  /** Оплата за запуск (якщо оплати увімкнено в «Налаштуваннях»): ставка у валюті оплат; null — за замовчуванням. */
+  pay_rate: number | null
+  /** null — «авто»: до оплати, щойно запуск відбувся; free — без оплати. */
+  pay_status: 'unpaid' | 'invoiced' | 'paid' | 'free' | null
+  /** Рахунок, яким виставлено оплату («№12 від 08.10») — об’єднує запуски. */
+  pay_invoice: string | null
+  pay_invoiced_at: string | null
+  pay_paid_at: string | null
   /** Лише в застосунку: справжні суми у валюті кабінету, якщо показуємо в іншій валюті (див. lib/money). */
   native?: { currency: string; spent_usd: number | null; daily_budget: number | null; total_budget: number | null }
   source: string

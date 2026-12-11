@@ -1,6 +1,7 @@
 import { supabase } from '../supabase'
 import { eventTimeSource, fmtDate, fmtMoney, launchNo } from './format'
 import { baseCurrency } from './money'
+import { PAY_LABEL, type PayStatus } from './payments'
 
 /** Дії, які фіксує клієнт (решту пишуть тригери бази та edge-функції). */
 export type ClientAction = 'auth.login' | 'app.open' | 'password.change' | 'report.download' | 'report.view' | 'export.csv' | 'export.xlsx' | 'export.pdf'
@@ -212,6 +213,11 @@ export const FIELD_LABELS: Record<string, string> = {
   spent_usd: 'Витрачено',
   meta_comment: 'Примітка (Meta)',
   source: 'Таблиця',
+  pay_rate: 'Ставка за запуск',
+  pay_status: 'Оплата',
+  pay_invoice: 'Рахунок',
+  pay_invoiced_at: 'Рахунок виставлено',
+  pay_paid_at: 'Оплачено',
 }
 
 const MONEY = new Set(['daily_budget', 'total_budget', 'spent_usd'])
@@ -222,6 +228,7 @@ export function fmtValue(field: string, v: unknown, currency?: string): string {
   // Журнал зберігає суми у валюті кабінету — показуємо їх як є, без перерахунку
   if (MONEY.has(field)) return fmtMoney(Number(v), currency ?? baseCurrency())
   if (field === 'event_time_source') return eventTimeSource(String(v))
+  if (field === 'pay_status') return PAY_LABEL[v as PayStatus] ?? String(v)
   if (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v)) return fmtDate(v)
   return String(v)
 }

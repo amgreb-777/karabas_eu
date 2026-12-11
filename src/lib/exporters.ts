@@ -8,6 +8,7 @@ import { adsManagerUrl, campaignName, fmtDate, fmtDateTime, fmtNum, fmtMoney, la
 import { xlMoneyFmt } from './money'
 import { metaShort, showEnd } from './metaStatus'
 import { budgetOf } from '../components/InfoBar'
+import { fmtPay, invoicesOf, PAY_LABEL, payAmount, payState, paySums, type PaymentsConfig } from './payments'
 import { eventPerTicket, reservedOf, salesByEvent, soldOf, ticketTotals, type EventSales, type TicketTotals } from './tickets'
 
 export const BRAND = {
@@ -29,6 +30,8 @@ export interface ExportMeta {
   filters: string[]
   lastSpend?: string | null
   lastSales?: string | null
+  /** Оплата за запуски (якщо увімкнено): додає колонки й підсумки оплат */
+  payments?: PaymentsConfig
 }
 
 // Квитки: лише фактично продані (без «у реалізації»), кожна подія один раз — див. lib/tickets.ts
@@ -56,12 +59,12 @@ export const saveBlob = (blob: Blob, name: string) => {
 
 /* ───────────────────────────── Excel ───────────────────────────── */
 
-type Kind = 'text' | 'wrap' | 'date' | 'usd' | 'int' | 'link' | 'bool'
+type Kind = 'text' | 'wrap' | 'date' | 'usd' | 'int' | 'link' | 'bool' | 'pay'
 interface XCol { h: string; w: number; kind: Kind; get: (l: Launch, ev?: Map<string, EventSales>) => unknown }
 
 const toDate = (iso: string | null | undefined) => (iso ? new Date(iso.slice(0, 10) + 'T00:00:00Z') : null)
 
-const XCOLS: XCol[] = [
+const XCOLS_BASE: XCol[] = [
   { h: '№', w: 7, kind: 'text', get: l => launchNo(l) },
   { h: 'Подія', w: 36, kind: 'wrap', get: l => l.event_name },
   { h: 'Місто', w: 14, kind: 'text', get: l => l.city },
@@ -90,7 +93,84 @@ const XCOLS: XCol[] = [
   { h: 'Примітка', w: 30, kind: 'wrap', get: l => l.note },
 ]
 
+/** Колонки оплати — перед «Запуск»; суми у валюті оплат. */
+function payCols(cfg: PaymentsConfig): XCol[] {
+  return [
+    { h: 'Оплата', w: 16, kind: 'text', get: l => (payState(l) === 'none' ? null : PAY_LABEL[payState(l)]) },
+    { h: 'Сума оплати', w: 11, kind: 'pay', get: l => (payState(l) === 'none' || payState(l) === 'free' ? null : payAmount(l, cfg)) },
+    { h: 'Рахунок', w: 18, kind: 'wrap', get: l => l.pay_invoice },
+    { h: 'Рахунок виставлено', w: 11.5, kind: 'date', get: l => toDate(l.pay_invoiced_at) },
+    { h: 'Оплачено', w: 11.5, kind: 'date', get: l => toDate(l.pay_paid_at) },
+  ]
+}
+
+/** Аркуш «Оплати»: підсумки за статусами і список рахунків. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function addPaymentsSheet(wb: any, rows: Launch[], meta: ExportMeta, pay: PaymentsConfig, font: (o?: Partial<{ size: number; bold: boolean; color: string; italic: boolean }>) => unknown) {
+  const ps = wb.addWorksheet('Оплати', { views: [{ showGridLines: false }] })
+  ps.columns = [{ width: 34 }, { width: 14 }, { width: 14 }, { width: 12 }, { width: 14 }]
+  const money = xlMoneyFmt('#,##0.00', pay.currency)
+  ps.getCell(1, 1).value = 'Оплата за запуски'
+  ps.getCell(1, 1).font = font({ size: 14, bold: true, color: BRAND.ink })
+  ps.getCell(2, 1).value = [meta.scope, meta.filters.length ? meta.filters.join(' · ') : 'усі запуски'].join('  ·  ') +
+    (pay.rate != null ? `  ·  ставка за замовчуванням ${fmtPay(pay.rate, pay)}` : '')
+  ps.getCell(2, 1).font = font({ size: 9, color: BRAND.muted })
+  const s = paySums(rows, pay)
+  const head = (r: number, cells: string[]) => cells.forEach((h, i) => {
+    const c = ps.getCell(r, i + 1)
+    c.value = h
+    c.font = font({ size: 9, bold: true, color: '#FFFFFF' })
+    c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: ARGB(BRAND.ink) } }
+    c.alignment = { horizontal: i ? 'right' : 'left' }
+  })
+  head(4, ['Статус', 'Запусків', 'Сума'])
+  const lines: [string, number, number][] = [
+    ['Не оплачено (без рахунку)', s.unpaid.n, s.unpaid.sum],
+    ['Рахунок виставлено, чекає оплати', s.invoiced.n, s.invoiced.sum],
+    ['Разом до оплати', s.unpaid.n + s.invoiced.n, s.unpaid.sum + s.invoiced.sum],
+    ['Оплачено', s.paid.n, s.paid.sum],
+  ]
+  lines.forEach(([l, n, v], i) => {
+    const r = 5 + i
+    ps.getCell(r, 1).value = l
+    ps.getCell(r, 2).value = n
+    ps.getCell(r, 3).value = v
+    ps.getCell(r, 3).numFmt = money
+    for (let c = 1; c <= 3; c++) ps.getCell(r, c).font = font({ bold: i === 2, color: BRAND.text })
+  })
+  let r = 11
+  if (s.noRate) {
+    ps.getCell(10, 1).value = `Без ставки (рахуються як 0): ${s.noRate}`
+    ps.getCell(10, 1).font = font({ size: 9, italic: true, color: BRAND.accent })
+  }
+  const inv = invoicesOf(rows, pay)
+  if (inv.length) {
+    head(r, ['Рахунок', 'Виставлено', 'Оплачено', 'Запусків', 'Сума'])
+    for (const x of inv) {
+      r++
+      ps.getCell(r, 1).value = x.label
+      ps.getCell(r, 2).value = toDate(x.date)
+      ps.getCell(r, 2).numFmt = 'dd.mm.yyyy'
+      ps.getCell(r, 3).value = x.paid ? (toDate(x.paidAt) ?? 'так') : 'не оплачено'
+      if (x.paid && x.paidAt) ps.getCell(r, 3).numFmt = 'dd.mm.yyyy'
+      ps.getCell(r, 4).value = x.launches.length
+      ps.getCell(r, 5).value = x.sum
+      ps.getCell(r, 5).numFmt = money
+      for (let c = 1; c <= 5; c++) {
+        ps.getCell(r, c).font = font({ color: x.paid ? BRAND.muted : BRAND.text })
+        ps.getCell(r, c).alignment = { horizontal: c === 1 ? 'left' : 'right' }
+      }
+    }
+  }
+}
+
 export async function exportXlsx(rows: Launch[], meta: ExportMeta, file: string) {
+  const pay = meta.payments
+  const XCOLS = pay ? (() => {
+    const i = XCOLS_BASE.findIndex(c => c.h === 'Запуск')
+    return [...XCOLS_BASE.slice(0, i), ...payCols(pay), ...XCOLS_BASE.slice(i)]
+  })() : XCOLS_BASE
+  const RIGHT: Kind[] = ['usd', 'int', 'pay']
   const mod = await import('exceljs')
   const ExcelJS = (mod as unknown as { default?: typeof mod }).default ?? mod
   const wb = new ExcelJS.Workbook()
@@ -163,7 +243,7 @@ export async function exportXlsx(rows: Launch[], meta: ExportMeta, file: string)
     cell.value = c.h
     cell.font = font({ size: 9, bold: true, color: '#FFFFFF' })
     cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: ARGB(BRAND.ink) } }
-    cell.alignment = { vertical: 'middle', horizontal: ['usd', 'int'].includes(c.kind) ? 'right' : ['bool', 'date'].includes(c.kind) ? 'center' : 'left', wrapText: true }
+    cell.alignment = { vertical: 'middle', horizontal: RIGHT.includes(c.kind) ? 'right' : ['bool', 'date'].includes(c.kind) ? 'center' : 'left', wrapText: true }
     cell.border = { bottom: { style: 'medium', color: { argb: ARGB(BRAND.accent) } } }
   })
 
@@ -186,12 +266,13 @@ export async function exportXlsx(rows: Launch[], meta: ExportMeta, file: string)
         cell.font = font({ color: past ? BRAND.muted : BRAND.text, bold: j === 1 && !past })
       }
       if (c.kind === 'usd') cell.numFmt = xlMoneyFmt('#,##0.00')
+      if (c.kind === 'pay' && pay) cell.numFmt = xlMoneyFmt('#,##0.00', pay.currency)
       if (c.kind === 'int') cell.numFmt = '#,##0'
       if (c.kind === 'date') cell.numFmt = 'dd.mm.yyyy'
       cell.alignment = {
         vertical: 'top',
         wrapText: c.kind === 'wrap',
-        horizontal: ['usd', 'int'].includes(c.kind) ? 'right' : ['bool', 'date'].includes(c.kind) ? 'center' : 'left',
+        horizontal: RIGHT.includes(c.kind) ? 'right' : ['bool', 'date'].includes(c.kind) ? 'center' : 'left',
       }
       cell.border = { bottom: hair }
       if (isToday) cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: ARGB(BRAND.today) } }
@@ -231,9 +312,17 @@ export async function exportXlsx(rows: Launch[], meta: ExportMeta, file: string)
   tr.getCell(idx('Загальний бюджет')).numFmt = xlMoneyFmt('#,##0.00')
   tr.getCell(idx('Витрати META')).numFmt = xlMoneyFmt('#,##0.00')
   tr.getCell(idx('Квитків продано')).numFmt = '#,##0'
+  if (pay) {
+    const c = tr.getCell(idx('Сума оплати'))
+    c.value = sum('Сума оплати')
+    c.numFmt = xlMoneyFmt('#,##0.00', pay.currency)
+    c.alignment = { vertical: 'middle', horizontal: 'right' }
+  }
 
   ws.autoFilter = { from: { row: HEAD, column: 1 }, to: { row: HEAD + Math.max(rows.length, 1), column: last } }
   ws.pageSetup.printTitlesRow = `${HEAD}:${HEAD}`
+
+  if (pay) addPaymentsSheet(wb, rows, meta, pay, font)
 
   // Другий аркуш — по містах
   const cityRows = new Map<string, Launch[]>()
@@ -325,9 +414,11 @@ export async function exportPdf(rows: Launch[], meta: ExportMeta, file: string) 
   const th = (text: string, alignment: 'left' | 'right' | 'center' = 'left') =>
     ({ text: text.toUpperCase(), fontSize: 6.5, bold: true, color: BRAND.muted, characterSpacing: 0.6, alignment, margin: [0, 2, 0, 4] })
 
+  const pay = meta.payments
   const body: unknown[][] = [[
     th('№'), th('Подія'), th('Дата події'), th('Старт РК'), th('Тип РК'), th('Статус'),
     th('Бюджет', 'right'), th('Витрати META', 'right'), th('Квитків продано', 'right'),
+    ...(pay ? [th('Оплата', 'right')] : []),
   ]]
   for (const r of rows) {
     const past = !!r.event_date && r.event_date < today
@@ -363,14 +454,25 @@ export async function exportPdf(rows: Launch[], meta: ExportMeta, file: string) 
         { text: r.tickets_sold != null ? fmtNum(soldOf(r)) : '—', fontSize: 8, bold: r.tickets_sold != null && !past },
         reservedOf(r) ? { text: `+${fmtNum(reservedOf(r))} у реаліз.`, fontSize: 6.5, color: BRAND.muted } : null,
       ].filter(Boolean), alignment: 'right' }),
+      ...(pay ? [(() => {
+        const st = payState(r)
+        if (st === 'none') return cell({ text: '—', fontSize: 8, alignment: 'right' })
+        const d = st === 'paid' ? r.pay_paid_at : st === 'invoiced' ? r.pay_invoiced_at : null
+        return cell({ stack: [
+          { text: st === 'free' ? '—' : fmtPay(payAmount(r, pay), pay), fontSize: 8 },
+          { text: PAY_LABEL[st] + (d ? ` ${fmtDate(d, true)}` : ''), fontSize: 6.5, color: st === 'paid' ? BRAND.good : st === 'unpaid' ? BRAND.accent : BRAND.muted },
+        ], alignment: 'right' })
+      })()] : []),
     ])
   }
+  const ps = pay ? paySums(rows, pay) : null
   body.push([
     { text: '' },
     { text: `Разом · ${fmtNum(t.count)} запусків`, bold: true, fontSize: 8.5, color: BRAND.ink, colSpan: 5 }, {}, {}, {}, {},
     { text: fmtMoney(Math.round(t.budget)), bold: true, fontSize: 8.5, alignment: 'right', color: BRAND.ink },
     { text: fmtMoney(Math.round(t.spent)), bold: true, fontSize: 8.5, alignment: 'right', color: BRAND.ink },
     { text: fmtNum(t.tix.sold), bold: true, fontSize: 8.5, alignment: 'right', color: BRAND.ink },
+    ...(pay && ps ? [{ text: fmtPay(ps.unpaid.sum + ps.invoiced.sum + ps.paid.sum, pay), bold: true, fontSize: 8.5, alignment: 'right', color: BRAND.ink }] : []),
   ])
 
   const logo = {
@@ -426,13 +528,14 @@ export async function exportPdf(rows: Launch[], meta: ExportMeta, file: string) 
       {
         margin: [0, 14, 0, 16],
         table: {
-          widths: ['*', '*', '*', '*', '*'],
+          widths: pay ? ['*', '*', '*', '*', '*', '*'] : ['*', '*', '*', '*', '*'],
           body: [[
             kpi('Запусків', fmtNum(t.count)),
             kpi('У показі', fmtNum(t.active)),
             kpi('Витрати META', fmtMoney(Math.round(t.spent)), usedPct != null ? `${usedPct}% з ${fmtMoney(Math.round(t.budget))} бюджету` : undefined),
             kpi('Квитків продано', fmtNum(t.tix.sold), t.tix.events ? `по ${fmtNum(t.tix.events)} подіях${t.tix.reserved ? ` · ще ${fmtNum(t.tix.reserved)} у реалізації` : ''}` : undefined),
             kpi('Реклама на квиток', t.tix.perTicket ? fmtMoney(Math.round(t.tix.perTicket * 100) / 100) : '—', 'на проданий квиток, кожна подія один раз'),
+            ...(pay && ps ? [kpi('До оплати', fmtPay(ps.unpaid.sum + ps.invoiced.sum, pay), `${fmtNum(ps.unpaid.n)} без рахунку · ${fmtNum(ps.invoiced.n)} у рахунках · оплачено ${fmtPay(ps.paid.sum, pay)}`)] : []),
           ]],
         },
         layout: {
@@ -449,7 +552,7 @@ export async function exportPdf(rows: Launch[], meta: ExportMeta, file: string) 
         table: {
           headerRows: 1,
           dontBreakRows: true,
-          widths: [26, '*', 52, 46, 92, 58, 62, 66, 46],
+          widths: pay ? [26, '*', 52, 46, 84, 52, 60, 64, 46, 66] : [26, '*', 52, 46, 92, 58, 62, 66, 46],
           body,
         },
         layout: {

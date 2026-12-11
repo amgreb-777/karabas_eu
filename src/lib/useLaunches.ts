@@ -66,6 +66,21 @@ export function useLaunches(enabled: boolean) {
     return data as Launch
   }, [])
 
+  /** Одна зміна для кількох запусків (напр. виставити рахунок) — одним запитом. */
+  const updateMany = useCallback(async (ids: number[], patch: LaunchDraft) => {
+    if (!ids.length) return
+    const set = new Set(ids)
+    let before: Launch[] = []
+    setRows(prev => ((before = prev), prev.map(r => (set.has(r.id) ? ({ ...r, ...patch } as Launch) : r))))
+    const { data, error } = await supabase.from('launches').update(patch).in('id', ids).select()
+    if (error) {
+      setRows(before)
+      throw error
+    }
+    const got = new Map((data as Launch[]).map(r => [r.id, r]))
+    setRows(prev => prev.map(r => got.get(r.id) ?? r))
+  }, [])
+
   const create = useCallback(async (draft: LaunchDraft) => {
     const { data, error } = await supabase.from('launches').insert(draft).select().single()
     if (error) throw error
@@ -87,5 +102,5 @@ export function useLaunches(enabled: boolean) {
     return rows.map(r => toDisplay(r, disp))
   }, [rows, money])
 
-  return { rows: shown, loading, error, reload: load, update, create, remove }
+  return { rows: shown, loading, error, reload: load, update, updateMany, create, remove }
 }
