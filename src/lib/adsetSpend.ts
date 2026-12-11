@@ -1,5 +1,7 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { supabase } from '../supabase'
+import { accountFor } from './accounts'
+import { convert, displayCurrency, useMoneyVersion } from './money'
 
 export type AdsetSpend = {
   day: string
@@ -8,6 +10,8 @@ export type AdsetSpend = {
   adset_name: string | null
   campaign_name: string | null
   spend: number
+  /** Те саме в гривні за курсом НБУ на день витрат. */
+  spend_uah?: number
 }
 
 type State = { month: string | null; rows: AdsetSpend[] | null; since: string | null; until: string | null; loading: boolean; error: string | null }
@@ -33,5 +37,17 @@ export function useAdsetSpend(month: string | null) {
     return () => { alive = false }
   }, [month])
 
-  return state.month === month ? state : { month, rows: null, since: null, until: null, loading: !!month, error: null }
+  const cur = state.month === month ? state : { month, rows: null, since: null, until: null, loading: !!month, error: null }
+  // Витрати — у валюті показу за курсом НБУ на день витрат
+  const money = useMoneyVersion()
+  const rows = useMemo(() => {
+    void money
+    if (!cur.rows) return null
+    const disp = displayCurrency()
+    return cur.rows.map(r => {
+      const c = accountFor('', r.account_id)?.currency ?? disp
+      return { ...r, spend: convert(r.spend, c, r.day, disp), spend_uah: convert(r.spend, c, r.day, 'UAH') }
+    })
+  }, [cur.rows, money])
+  return { ...cur, rows }
 }

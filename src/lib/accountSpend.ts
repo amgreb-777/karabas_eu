@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { supabase } from '../supabase'
-import { adAccountsNow } from './accounts'
+import { accountFor, adAccountsNow } from './accounts'
+import { convert, displayCurrency, useMoneyVersion } from './money'
 
 export type AccountSpend = {
   account_id: string
@@ -30,6 +31,22 @@ const rank = (id: string) => {
   const i = (adAccountsNow() ?? []).findIndex(a => a.id === id)
   return i < 0 ? 999 : i
 }
+/** Витрати у валюті показу (за курсом НБУ на день витрат); spend_native — у валюті кабінету. */
+export type ShownSpend = AccountSpend & { spend_native: number; currency_native: string }
+function toShown(rows: AccountSpend[] | null): ShownSpend[] | null {
+  if (!rows) return null
+  const disp = displayCurrency()
+  return rows.map(r => {
+    const cur = r.currency || accountFor('', r.account_id)?.currency || disp
+    const n = Number(r.spend)
+    return { ...r, spend: convert(n, cur, r.day, disp), spend_native: n, currency_native: cur }
+  })
+}
+function useShown(rows: AccountSpend[] | null): ShownSpend[] | null {
+  const money = useMoneyVersion()
+  return useMemo(() => { void money; return toShown(rows) }, [rows, money])
+}
+
 const byAccount = (a: AccountSpend, b: AccountSpend) => rank(a.account_id) - rank(b.account_id) || a.account_id.localeCompare(b.account_id)
 
 async function invoke(body: Record<string, unknown>) {
@@ -60,7 +77,8 @@ export function useAccountSpend() {
     return () => { alive = false }
   }, [])
 
-  const sorted = rows ? [...rows].sort(byAccount) : null
+  const shown = useShown(rows)
+  const sorted = shown ? [...shown].sort(byAccount) : null
   const total = sorted ? sorted.reduce((s, r) => s + Number(r.spend), 0) : null
   return { rows: sorted, total, day: sorted?.[0]?.day ?? null, error }
 }
@@ -95,5 +113,7 @@ export function useDailySpend(period: string | null) {
     return () => { alive = false }
   }, [period])
 
-  return state.period === period ? state : { period, rows: null, loading: !!period, error: null }
+  const cur = state.period === period ? state : { period, rows: null, loading: !!period, error: null }
+  const rows = useShown(cur.rows)
+  return { ...cur, rows }
 }

@@ -1,12 +1,14 @@
 /**
  * Експорт вкладки «Динаміка помісячно» в Excel і PDF:
  *  • місячний звіт — витрати, покази й кліки Meta по днях (або по місяцях року) з урахуванням фільтрів екрана;
- *  • тижневий звіт — «Тижні × тип бюджету» в доларах і гривнях.
+ *  • тижневий звіт — «Тижні × тип бюджету» у валюті показу й гривнях.
+ * Суми — у валюті показу (перемикач у шапці), вже перераховані за курсом НБУ на день витрат.
  * Верстка навмисно мінімалістична: без заливок, тонкі лінії, один акцентний колір, зрозумілі підписи.
  * Модуль вантажиться динамічно в момент експорту разом з exceljs / pdfmake.
  */
 import { ARGB, BRAND, downloadPdf, nowLabel, saveBlob } from './exporters'
 import { fmtDateTime } from './format'
+import { currencySymbol, displayCurrency, xlMoneyFmt } from './money'
 
 /* ─────────────────────────── Дані звітів ─────────────────────────── */
 
@@ -38,6 +40,8 @@ export interface MonthlyReport {
   rows: MonthlyRow[]
   forecast: { value: number; perDay: number; from: string; to: string; left: number } | null
   synced: string | null
+  /** суми перераховано з валюти кабінетів у валюту показу за курсом НБУ */
+  converted?: boolean
 }
 
 export interface WeeklyReport {
@@ -45,7 +49,10 @@ export interface WeeklyReport {
   monthName: string
   /** «грудень» */
   nom: string
-  rate: number
+  /** Валюта показу (код ISO) */
+  currency: string
+  /** Середньозважений курс НБУ (₴ за 1 одиницю валюти показу) за місяць; null — суми вже в гривні */
+  avgRate: number | null
   /** future — тиждень ще не почався */
   weeks: { n: number; range: string; note: string; split: boolean; future: boolean }[]
   rows: { label: string; cells: number[]; total: number }[]
@@ -53,6 +60,8 @@ export interface WeeklyReport {
   /** суми тижнів лише за дні обраного місяця */
   totalsIn: number[]
   monthTotal: number
+  /** Те саме в гривні за курсом НБУ на день кожної витрати; null — суми вже в гривні */
+  uah: { rows: { cells: number[]; total: number }[]; totals: number[]; totalsIn: number[]; monthTotal: number } | null
   notes: string[]
 }
 
@@ -60,8 +69,13 @@ export interface WeeklyReport {
 
 const NUM2 = new Intl.NumberFormat('uk-UA', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 const NUM0 = new Intl.NumberFormat('uk-UA', { maximumFractionDigits: 0 })
-const usd = (n: number) => `$${NUM2.format(n)}`
-const usd0 = (n: number) => `$${NUM0.format(Math.round(n))}`
+/** Символ валюти показу для тексту звітів (гривня — «грн»: шрифт PDF не має знака ₴). */
+const sym = (code = displayCurrency()) => (code === 'UAH' ? 'грн' : currencySymbol(code))
+const cur = (text: string, code = displayCurrency()) => (code === 'USD' ? `$${text}` : `${text} ${sym(code)}`)
+const usd = (n: number) => cur(NUM2.format(n))
+const usd0 = (n: number) => cur(NUM0.format(Math.round(n)))
+/** Підпис колонки «…, $» у валюті показу. */
+const unitH = (h: string) => `${h}, ${sym()}`
 const int = (n: number) => NUM0.format(n)
 const pctTxt = (n: number) => `${n.toFixed(2).replace('.', ',')}%`
 const ctr = (clicks: number, impr: number) => (impr ? clicks / impr : null)
@@ -271,7 +285,7 @@ function monthlyNotes(r: MonthlyReport, t: ReturnType<typeof monthlyTotals>) {
     n.push(`Прогноз: фактичні витрати + середні ${usd0(r.forecast.perDay)} на добу за останній повний тиждень (${r.forecast.from}–${r.forecast.to}) × ${r.forecast.left} дн., що лишились.`)
   }
   if (r.compare?.sameDays) n.push(`Порівняння — за ті самі дні періоду, бо ${r.periodName.toLowerCase()} ще триває.`)
-  n.push('CTR — кліки за посиланням / покази. CPM — витрати на 1000 показів. CPC — витрати на один клік. Суми — у доларах, як у кабінетах Meta.')
+  n.push(`CTR — кліки за посиланням / покази. CPM — витрати на 1000 показів. CPC — витрати на один клік. Суми — ${curIn(displayCurrency())}${r.converted ? ', перераховані за курсом НБУ на день витрат' : ', як у кабінетах Meta'}.`)
   return n
 }
 
@@ -284,14 +298,14 @@ export async function exportMonthlyXlsx(r: MonthlyReport, file = `${fileBase(r)}
   const heads: { h: string; w: number; num?: boolean }[] = [
     { h: r.yearMode ? 'Місяць' : 'Дата', w: 12 },
     ...(r.yearMode ? [] : [{ h: 'День', w: 6 }]),
-    { h: 'Витрати, $', w: 13, num: true },
-    ...acc.map(a => ({ h: `${a}, $`, w: 15, num: true })),
+    { h: unitH('Витрати'), w: 13, num: true },
+    ...acc.map(a => ({ h: unitH(a), w: 15, num: true })),
     { h: 'Покази', w: 12, num: true },
     { h: 'Кліки', w: 9, num: true },
     { h: 'CTR', w: 8, num: true },
-    { h: 'CPM, $', w: 9, num: true },
-    { h: 'CPC, $', w: 9, num: true },
-    ...(r.compare ? [{ h: `${r.compare.name}, $`, w: 15, num: true }, { h: 'Зміна', w: 9, num: true }] : []),
+    { h: unitH('CPM'), w: 9, num: true },
+    { h: unitH('CPC'), w: 9, num: true },
+    ...(r.compare ? [{ h: unitH(r.compare.name), w: 15, num: true }, { h: 'Зміна', w: 9, num: true }] : []),
   ]
   const last = heads.length
   const ws = wb.addWorksheet(r.yearMode ? 'По місяцях' : 'По днях', {
@@ -303,13 +317,13 @@ export async function exportMonthlyXlsx(r: MonthlyReport, file = `${fileBase(r)}
   let row = xHead(ws, 'Динаміка витрат Meta', r.periodName, monthlyLines(r), last)
 
   const kpis = [
-    { label: 'Витрачено', value: Math.round(t.spend * 100) / 100, fmt: '"$"#,##0.00', sub: r.compare ? `${r.compare.name}: ${usd0(t.cmpSpend)} · ${changeTxt(t.spend, t.cmpSpend)}` : undefined },
-    ...(r.forecast ? [{ label: 'Прогноз на кінець', value: Math.round(r.forecast.value), fmt: '"≈ $"#,##0', sub: `${usd0(r.forecast.perDay)} на добу` }] : []),
+    { label: 'Витрачено', value: Math.round(t.spend * 100) / 100, fmt: xlMoneyFmt('#,##0.00'), sub: r.compare ? `${r.compare.name}: ${usd0(t.cmpSpend)} · ${changeTxt(t.spend, t.cmpSpend)}` : undefined },
+    ...(r.forecast ? [{ label: 'Прогноз на кінець', value: Math.round(r.forecast.value), fmt: displayCurrency() === 'USD' ? '"≈ $"#,##0' : '"≈ "' + xlMoneyFmt('#,##0'), sub: `${usd0(r.forecast.perDay)} на добу` }] : []),
     { label: 'Покази', value: t.impressions, fmt: '#,##0' },
     { label: 'Кліки', value: t.clicks, fmt: '#,##0', sub: 'за посиланням' },
     { label: 'CTR', value: ctr(t.clicks, t.impressions), fmt: '0.00%' },
-    { label: 'CPM', value: cpm(t.spend, t.impressions), fmt: '"$"#,##0.00', sub: 'за 1000 показів' },
-    { label: 'CPC', value: cpc(t.spend, t.clicks), fmt: '"$"#,##0.000', sub: 'за клік' },
+    { label: 'CPM', value: cpm(t.spend, t.impressions), fmt: xlMoneyFmt('#,##0.00'), sub: 'за 1000 показів' },
+    { label: 'CPC', value: cpc(t.spend, t.clicks), fmt: xlMoneyFmt('#,##0.000'), sub: 'за клік' },
   ]
   // Плитки розставляємо через колонку; якщо колонок мало — у два ряди
   const perRow = Math.max(1, Math.floor(last / 2))
@@ -337,7 +351,7 @@ export async function exportMonthlyXlsx(r: MonthlyReport, file = `${fileBase(r)}
       const cell = rr.getCell(j + 1)
       cell.value = v
       const h = heads[j].h
-      cell.numFmt = h === 'CTR' || h === 'Зміна' ? (h === 'Зміна' ? '+0%;-0%;0%' : '0.00%') : h === 'Покази' || h === 'Кліки' ? '#,##0' : h === 'CPC, $' ? '"$"#,##0.000' : h.endsWith(', $') ? '"$"#,##0.00' : 'General'
+      cell.numFmt = h === 'CTR' || h === 'Зміна' ? (h === 'Зміна' ? '+0%;-0%;0%' : '0.00%') : h === 'Покази' || h === 'Кліки' ? '#,##0' : h === unitH('CPC') ? xlMoneyFmt('#,##0.000') : h.endsWith(`, ${sym()}`) ? xlMoneyFmt('#,##0.00') : 'General'
       cell.font = xfont({ color: x.partial || out ? BRAND.muted : BRAND.text, italic: x.partial, bold: j === 0 && !out })
       cell.alignment = { horizontal: heads[j].num ? 'right' : 'left' }
       cell.border = { bottom: hair }
@@ -446,11 +460,16 @@ export async function exportMonthlyPdf(r: MonthlyReport, file = `${fileBase(r)}.
 
 function weeklyLines(r: WeeklyReport, uah = '₴') {
   return [
-    `Витрати Meta по календарних тижнях пн–нд за типом бюджету   ·   курс ${r.rate} ${uah}/$`,
+    `Витрати Meta по календарних тижнях пн–нд за типом бюджету   ·   ${r.avgRate ? `курс НБУ на день витрат, у середньому ${NUM2.format(r.avgRate)} ${uah}/${sym(r.currency)}` : 'у гривнях за курсом НБУ на день витрат'}`,
     `Сформовано ${nowLabel()}`,
   ]
 }
 const anySplit = (r: WeeklyReport) => r.weeks.some(w => w.split)
+type WeekSet = { rows: { cells: number[]; total: number }[]; totals: number[]; totalsIn: number[]; monthTotal: number }
+/** «У доларах» / «У гривнях» / «У PLN» — заголовок таблиці. */
+const curTitle = (code: string) => (code === 'USD' ? 'У доларах' : code === 'UAH' ? 'У гривнях' : code === 'EUR' ? 'У євро' : `У ${code}`)
+/** «у доларах» / «у гривнях» / «у PLN» — для приміток. */
+const curIn = (code: string) => curTitle(code).replace(/^У/, 'у')
 
 export async function exportWeeklyXlsx(r: WeeklyReport, file = `tyzhni-biudzhet-${r.month}.xlsx`) {
   const wb = await newWorkbook()
@@ -463,11 +482,11 @@ export async function exportWeeklyXlsx(r: WeeklyReport, file = `tyzhni-biudzhet-
   ws.columns = [{ width: 24 }, ...r.weeks.map(() => ({ width: 15 })), { width: 17 }]
   let row = xHead(ws, 'Тижні × тип бюджету', r.monthName, weeklyLines(r), last)
   row = xKpis(ws, row, [
-    { label: `Разом за ${r.nom}`, value: Math.round(r.monthTotal * 100) / 100, fmt: '"$"#,##0.00' },
-    { label: 'У гривні', value: Math.round(r.monthTotal * r.rate * 100) / 100, fmt: '#,##0.00" ₴"', sub: `за курсом ${r.rate} ₴/$` },
+    { label: `Разом за ${r.nom}`, value: Math.round(r.monthTotal * 100) / 100, fmt: xlMoneyFmt('#,##0.00', r.currency) },
+    ...(r.uah ? [{ label: 'У гривні', value: Math.round(r.uah.monthTotal * 100) / 100, fmt: '#,##0.00" ₴"', sub: 'за курсом НБУ на день витрат' }] : []),
   ], [1, 3])
 
-  const block = (title: string, k: number, fmt: string) => {
+  const block = (title: string, d: WeekSet, fmt: string) => {
     ws.getCell(row, 1).value = title
     ws.getCell(row, 1).font = xfont({ size: 11, bold: true, color: BRAND.ink })
     row++
@@ -484,7 +503,7 @@ export async function exportWeeklyXlsx(r: WeeklyReport, file = `tyzhni-biudzhet-
       ;[...vals, total].forEach((v, i) => {
         const c = rr.getCell(i + 2)
         const future = i < r.weeks.length && r.weeks[i].future
-        c.value = v === null || future ? null : Math.round(v * k * 100) / 100
+        c.value = v === null || future ? null : Math.round(v * 100) / 100
         c.numFmt = fmt
         c.alignment = { horizontal: 'right' }
       })
@@ -494,13 +513,13 @@ export async function exportWeeklyXlsx(r: WeeklyReport, file = `tyzhni-biudzhet-
         cell.border = style === 'total' ? { top: strong } : style === 'row' ? { bottom: hair } : {}
       }
     }
-    for (const x of r.rows) line(x.label, x.cells, x.total, 'row')
-    line('Загальний підсумок', r.totals, r.monthTotal, 'total')
-    if (anySplit(r)) line(`з них дні: ${r.nom}`, r.totalsIn, r.monthTotal, 'sub')
+    r.rows.forEach((x, i) => line(x.label, d.rows[i].cells, d.rows[i].total, 'row'))
+    line('Загальний підсумок', d.totals, d.monthTotal, 'total')
+    if (anySplit(r)) line(`з них дні: ${r.nom}`, d.totalsIn, d.monthTotal, 'sub')
     row += 2
   }
-  block('У доларах, $', 1, '#,##0.00')
-  block(`У гривнях, ₴ · курс ${r.rate} ₴/$`, r.rate, '#,##0.00')
+  block(`${curTitle(r.currency)}, ${currencySymbol(r.currency)}`, r, '#,##0.00')
+  if (r.uah) block('У гривнях, ₴ · за курсом НБУ на день кожної витрати', r.uah, '#,##0.00')
   xNotes(ws, row, r.notes, last)
 
   const buf = await wb.xlsx.writeBuffer()
@@ -510,32 +529,32 @@ export async function exportWeeklyXlsx(r: WeeklyReport, file = `tyzhni-biudzhet-
 export async function exportWeeklyPdf(r: WeeklyReport, file = `tyzhni-biudzhet-${r.month}.pdf`) {
   const landscape = r.weeks.length > 5
   const W = pageWidth(landscape)
-  const table = (k: number, unit: string) => {
-    const f = (n: number) => NUM2.format(n * k)
+  const table = (d: WeekSet, unit: string) => {
+    const f = (n: number) => NUM2.format(n)
     const head = [
       th('Тип бюджету'),
       ...r.weeks.map(w => ({ stack: [th(`${w.n}-й тиждень`, true), { text: w.range, fontSize: 7, color: BRAND.text, alignment: 'right' }, { text: w.note || ' ', fontSize: 6, italics: true, color: BRAND.muted, alignment: 'right' }] })),
       { stack: [th('Разом', true), { text: `лише ${r.nom}`, fontSize: 7, color: BRAND.text, alignment: 'right' }, { text: unit, fontSize: 6, color: BRAND.muted, alignment: 'right' }] },
     ]
     const body: unknown[][] = [head]
-    for (const x of r.rows) {
+    r.rows.forEach((x, i) => {
       body.push([
         { text: x.label },
-        ...x.cells.map(v => ({ text: v ? f(v) : '—', alignment: 'right', color: v ? BRAND.text : BRAND.muted })),
-        { text: f(x.total), alignment: 'right', bold: true, color: BRAND.ink },
+        ...d.rows[i].cells.map(v => ({ text: v ? f(v) : '—', alignment: 'right', color: v ? BRAND.text : BRAND.muted })),
+        { text: f(d.rows[i].total), alignment: 'right', bold: true, color: BRAND.ink },
       ])
-    }
+    })
     const totalRows = anySplit(r) ? 2 : 1
     body.push([
       { text: 'Загальний підсумок', bold: true, color: BRAND.ink },
-      ...r.totals.map((v, i) => (r.weeks[i].future ? { text: '—', alignment: 'right', color: BRAND.muted } : { text: f(v), alignment: 'right', bold: true, color: BRAND.ink })),
-      { text: f(r.monthTotal), alignment: 'right', bold: true, color: BRAND.ink },
+      ...d.totals.map((v, i) => (r.weeks[i].future ? { text: '—', alignment: 'right', color: BRAND.muted } : { text: f(v), alignment: 'right', bold: true, color: BRAND.ink })),
+      { text: f(d.monthTotal), alignment: 'right', bold: true, color: BRAND.ink },
     ])
     if (totalRows === 2) {
       body.push([
         { text: `з них дні: ${r.nom}`, italics: true, color: BRAND.muted },
-        ...r.totalsIn.map((v, i) => ({ text: r.weeks[i].future ? '—' : f(v), alignment: 'right', italics: true, color: BRAND.muted })),
-        { text: f(r.monthTotal), alignment: 'right', italics: true, color: BRAND.muted },
+        ...d.totalsIn.map((v, i) => ({ text: r.weeks[i].future ? '—' : f(v), alignment: 'right', italics: true, color: BRAND.muted })),
+        { text: f(d.monthTotal), alignment: 'right', italics: true, color: BRAND.muted },
       ])
     }
     return pdfTable([landscape ? 130 : 104, ...r.weeks.map(() => '*'), landscape ? 80 : 66], body, totalRows)
@@ -543,13 +562,15 @@ export async function exportWeeklyPdf(r: WeeklyReport, file = `tyzhni-biudzhet-$
   const doc = pdfDoc('Тижні × тип бюджету', landscape, [
     ...pdfHead('Тижні × тип бюджету', r.monthName, weeklyLines(r, 'грн'), W),
     pdfKpis([
-      { label: `Разом за ${r.nom}`, value: usd(r.monthTotal), sub: 'лише дні місяця' },
-      { label: 'У гривні', value: `${NUM2.format(r.monthTotal * r.rate)} грн`, sub: `за курсом ${r.rate} грн/$` },
+      { label: `Разом за ${r.nom}`, value: cur(NUM2.format(r.monthTotal), r.currency), sub: 'лише дні місяця' },
+      ...(r.uah ? [{ label: 'У гривні', value: `${NUM2.format(r.uah.monthTotal)} грн`, sub: 'за курсом НБУ на день витрат' }] : []),
     ]),
-    { text: 'У доларах, $', fontSize: 10, bold: true, color: BRAND.ink, margin: [0, 0, 0, 6] },
-    table(1, 'USD'),
-    { text: `У гривнях · курс ${r.rate} грн/$`, fontSize: 10, bold: true, color: BRAND.ink, margin: [0, 18, 0, 6] },
-    table(r.rate, 'UAH'),
+    { text: `${curTitle(r.currency)}, ${sym(r.currency)}`, fontSize: 10, bold: true, color: BRAND.ink, margin: [0, 0, 0, 6] },
+    table(r, r.currency),
+    ...(r.uah ? [
+      { text: 'У гривнях · за курсом НБУ на день кожної витрати', fontSize: 10, bold: true, color: BRAND.ink, margin: [0, 18, 0, 6] },
+      table(r.uah, 'UAH'),
+    ] : []),
     pdfNotes(r.notes.map(n => n.replace(/₴/g, 'грн'))),
   ])
   await downloadPdf(doc, file)

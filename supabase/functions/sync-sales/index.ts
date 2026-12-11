@@ -34,6 +34,8 @@ interface SaleRow {
   reserved_sum: number
   qty: number
   sum: number
+  /** валюта сум (колонка «Валюта» звіту): UAH, PLN, EUR…; '' — невідомо */
+  currency: string
   /** № звіту в списку sales_report_links (за порядком додавання) */
   rep: number
 }
@@ -52,6 +54,18 @@ const int = (s: string) => Number(s.replace(/[^\d-]/g, '')) || 0
 /** «Назва (дд.мм.рррр гг:хх), Місто» */
 const SESSION = /\((\d\d)\.(\d\d)\.(\d{4})(?: (\d\d:\d\d))?\),\s*(.+)$/
 const amount = (s: string) => Number(s.replace(/[\s\u00a0]/g, '').replace(',', '.')) || 0
+/** «грн» / «UAH» / «zł» / «€» → код ISO. */
+function curCode(s: string): string {
+  const v = s.trim().toLowerCase()
+  if (!v) return ''
+  if (/^(грн|гривн|uah|₴)/.test(v)) return 'UAH'
+  if (/^(zł|zl|pln|злот)/.test(v)) return 'PLN'
+  if (/^(€|eur|євро|евро)/.test(v)) return 'EUR'
+  if (/^(\$|usd|дол)/.test(v)) return 'USD'
+  if (/^(kč|czk)/.test(v)) return 'CZK'
+  if (/^(chf|fr)/.test(v)) return 'CHF'
+  return /^[a-z]{3}$/.test(v) ? v.toUpperCase() : ''
+}
 
 /** Таблиця звіту: Подія | Захід | Валюта | Організатор | Продано, шт | Сума | У реалізації, шт | Сума | Знижка бонуси | Знижка промокод | Разом, шт | Разом */
 function parseReport(html: string, rep: number): { rows: SaleRow[]; meta: Record<string, string>; listed: string[] } {
@@ -70,13 +84,14 @@ function parseReport(html: string, rep: number): { rows: SaleRow[]; meta: Record
     if (head[0] !== 'Подія' || iQty < 0) continue
     const iSold = head.findIndex(h => /^Продано, шт/i.test(h))
     const iRes = head.findIndex(h => /^У реалізації, шт/i.test(h))
+    const iCur = head.findIndex(h => /^Валюта/i.test(h))
     rows = cells.slice(1).flatMap(c => {
       const m = SESSION.exec(c[1] ?? '')
       if (!m) return [] // «Итого» та службові рядки
       return [{
         title: c[0], session: c[1], date: `${m[3]}-${m[2]}-${m[1]}`, time: m[4] ?? null, city: m[5], organizer: c[3] ?? '',
         sold: int(c[iSold] ?? ''), sold_sum: amount(c[iSold + 1] ?? ''), reserved: int(c[iRes] ?? ''), reserved_sum: amount(c[iRes + 1] ?? ''),
-        qty: int(c[iQty]), sum: amount(c[iQty + 1] ?? ''), rep,
+        qty: int(c[iQty]), sum: amount(c[iQty + 1] ?? ''), currency: iCur >= 0 ? curCode(c[iCur] ?? '') : '', rep,
       }]
     })
   }
@@ -107,7 +122,7 @@ function mergeReports(parts: { n: number; rows: SaleRow[]; listed: string[] }[])
     seen.add(ses)
     out.push({
       title: ses.split(' (')[0].split(', ')[0], session: ses, date: `${m[3]}-${m[2]}-${m[1]}`, time: m[4] ?? null, city: m[5], organizer: '',
-      sold: 0, sold_sum: 0, reserved: 0, reserved_sum: 0, qty: 0, sum: 0, rep,
+      sold: 0, sold_sum: 0, reserved: 0, reserved_sum: 0, qty: 0, sum: 0, currency: '', rep,
     })
   }
   return out
@@ -294,7 +309,7 @@ Deno.serve(async req => {
       sold: m.rows.reduce((s, r) => s + r.sold, 0),
       reserved: m.rows.reduce((s, r) => s + r.reserved, 0),
       sum: Math.round(m.rows.reduce((s, r) => s + r.sum, 0) * 100) / 100,
-      currency: 'UAH',
+      currency: m.rows.find(r => r.currency)?.currency ?? 'UAH',
       sessions: m.rows.map(r => ({ title: r.title, session: r.session, date: r.date, time: r.time, city: r.city, organizer: r.organizer, sold: r.sold, reserved: r.reserved, qty: r.qty, sum: r.sum, report: r.rep })),
     }
     updates.push({ id: l.id, event_date: l.event_date, tickets_sold: qty, tickets_detail: detail, tickets_synced_at: now })

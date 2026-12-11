@@ -3,7 +3,8 @@ import { supabase } from '../supabase'
 import type { Member } from '../types'
 import { roleLabel } from '../App'
 import { Icon } from '../components/Icon'
-import { fmtUsdCents } from '../lib/format'
+import { fmtMoneyCents } from '../lib/format'
+import { baseCurrency } from '../lib/money'
 import {
   ACTIONS, GROUPS, actionsOf, ago, describe, FIELD_LABELS, fmtValue, launchLabel, snapLabel,
   type ActionGroup, type ActivityRow, type ActivitySummary, type SpendChange,
@@ -224,7 +225,7 @@ export default function Activity({ myId, user, onUserChange, onOpenLaunch }: Pro
                           <dt>
                             {c.id ? <button className="link-btn" onClick={() => onOpenLaunch(c.id)}>{snapLabel(c)}</button> : snapLabel(c)}
                           </dt>
-                          <dd><s>{c.from === null ? '—' : fmtUsdCents(c.from)}</s> → <span>{fmtUsdCents(c.to)}</span></dd>
+                          <dd><s>{c.from === null ? '—' : fmtMoneyCents(c.from, c.currency ?? baseCurrency())}</s> → <span>{fmtMoneyCents(c.to, c.currency ?? baseCurrency())}</span></dd>
                         </Fragment>
                       ))}
                       {failedItems.map(f => (

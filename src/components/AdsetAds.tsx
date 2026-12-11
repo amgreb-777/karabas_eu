@@ -1,6 +1,6 @@
 import { Fragment, useState } from 'react'
 import type { AdItem, AdMedia, LaunchAds } from '../lib/launchCard'
-import { fmtDateTime, fmtNum, fmtUsdCents } from '../lib/format'
+import { fmtDateTime, fmtNum, fmtMoneyCents } from '../lib/format'
 import { Icon } from './Icon'
 
 const AD_STATUS: Record<string, [string, 'on' | 'off' | 'warn']> = {
@@ -136,10 +136,10 @@ function AdCard({ ad, n, onSetStatus }: { ad: AdItem; n: number; onSetStatus?: S
 
         {s && (
           <div className="ad-stats">
-            <span><b>{fmtUsdCents(s.spend)}</b> витрачено</span>
+            <span><b>{fmtMoneyCents(s.spend)}</b> витрачено</span>
             <span><b>{fmtNum(s.impressions)}</b> показів</span>
             <span><b>{fmtNum(s.link_clicks)}</b> кліків{ctr !== null && <> · CTR {fmtNum(ctr, 2)}%</>}</span>
-            <span><b>{fmtNum(s.purchases)}</b> покупок{s.purchases > 0 && <> · {fmtUsdCents(s.spend / s.purchases)}</>}</span>
+            <span><b>{fmtNum(s.purchases)}</b> покупок{s.purchases > 0 && <> · {fmtMoneyCents(s.spend / s.purchases)}</>}</span>
             <span>охоплення {fmtNum(s.reach)} · частота {fmtNum(s.frequency, 2)}</span>
           </div>
         )}

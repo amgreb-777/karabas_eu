@@ -1,5 +1,6 @@
 import { supabase } from '../supabase'
-import { eventTimeSource, fmtDate, fmtUsd, launchNo } from './format'
+import { eventTimeSource, fmtDate, fmtMoney, launchNo } from './format'
+import { baseCurrency } from './money'
 
 /** Дії, які фіксує клієнт (решту пишуть тригери бази та edge-функції). */
 export type ClientAction = 'auth.login' | 'app.open' | 'password.change' | 'report.download' | 'report.view' | 'export.csv' | 'export.xlsx' | 'export.pdf'
@@ -47,7 +48,8 @@ export interface ActivityRow {
 export interface LaunchSnap { row_no: number; source: string; event_name: string | null; city: string | null; event_date: string | null }
 
 /** Зміна витрат по одній події під час оновлення з Meta. */
-export interface SpendChange extends LaunchSnap { id: number; from: number | null; to: number }
+/** currency — валюта кабінету групи (у старих записах журналу її немає: тоді основна валюта). */
+export interface SpendChange extends LaunchSnap { id: number; from: number | null; to: number; currency?: string }
 export interface SpendFailure { id: string; error: string; launches: (LaunchSnap & { id: number })[] }
 /** Зміна статусу групи в кабінеті Meta під час оновлення. */
 export interface StatusChange extends LaunchSnap { id: number; from: string | null; to: string }
@@ -62,6 +64,8 @@ export interface SpendReport {
   total: number
   delta: number
   changes: SpendChange[]
+  /** валюта total і delta (основна валюта простору) */
+  currency?: string
   failed: SpendFailure[]
   status_updated?: number
   status_changes?: StatusChange[]
@@ -212,10 +216,11 @@ export const FIELD_LABELS: Record<string, string> = {
 
 const MONEY = new Set(['daily_budget', 'total_budget', 'spent_usd'])
 
-export function fmtValue(field: string, v: unknown): string {
+export function fmtValue(field: string, v: unknown, currency?: string): string {
   if (v === null || v === undefined || v === '') return '—'
   if (typeof v === 'boolean') return v ? 'так' : 'ні'
-  if (MONEY.has(field)) return fmtUsd(Number(v))
+  // Журнал зберігає суми у валюті кабінету — показуємо їх як є, без перерахунку
+  if (MONEY.has(field)) return fmtMoney(Number(v), currency ?? baseCurrency())
   if (field === 'event_time_source') return eventTimeSource(String(v))
   if (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v)) return fmtDate(v)
   return String(v)
@@ -252,7 +257,7 @@ export function describe(r: ActivityRow): string | null {
         d.mode === 'cron' ? 'щоденне оновлення о 9:00' : null,
         `перевірено ${d.checked}`,
         `змінено ${d.updated ?? 0}`,
-        d.delta ? `${d.delta > 0 ? '+' : '−'}${fmtUsd(Math.abs(d.delta))}` : null,
+        d.delta ? `${d.delta > 0 ? '+' : '−'}${fmtMoney(Math.abs(d.delta))}` : null,
         d.status_updated ? `статусів ${d.status_updated}` : null,
         d.dates_updated ? `дат показів ${d.dates_updated}` : null,
         d.failed ? `не знайдено груп: ${d.failed}` : null,

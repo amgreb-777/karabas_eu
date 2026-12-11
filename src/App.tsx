@@ -17,6 +17,7 @@ import { logSessionStart } from './lib/activity'
 import SetPassword from './pages/SetPassword'
 import { Icon } from './components/Icon'
 import { THEME_LABEL, useTheme } from './lib/theme'
+import CurrencySwitch from './components/CurrencySwitch'
 
 type Tab = 'dashboard' | 'dynamics' | 'launches' | 'team' | 'activity' | 'settings' | 'help'
 const TABS: { id: Tab; label: string; short?: string; icon: Parameters<typeof Icon>[0]['name'] }[] = [
@@ -149,6 +150,7 @@ export default function App() {
         <div className="user">
           <span className="user-email" title={email}>{email}</span>
           {role && <span className={'role-badge role-' + role}>{roleLabel(role)}</span>}
+          {role && <CurrencySwitch />}
           <button className={'btn ghost icon-only help-btn' + (current === 'help' ? ' active' : '')} title="Довідка та часті запитання" aria-label="Довідка та часті запитання" onClick={() => go('help')}>
             <Icon name="help" />
           </button>

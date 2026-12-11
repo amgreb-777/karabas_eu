@@ -7,10 +7,8 @@ import type { Launch } from '../types'
 import { BUDGET_CATEGORIES, budgetCategory, type BudgetCategory } from '../lib/budget'
 import { useAdsetSpend } from '../lib/adsetSpend'
 import { kyivDay, useDailySpend } from '../lib/accountSpend'
-import { fmtUsdCents } from '../lib/format'
-
-/** Фіксований курс для перерахунку підсумків у гривню. */
-export const UAH_RATE = 47
+import { fmtMoneyCents } from '../lib/format'
+import { curLabel, displayCurrency, useMoneyVersion } from '../lib/money'
 
 const MONTHS_GEN = ['січня', 'лютого', 'березня', 'квітня', 'травня', 'червня', 'липня', 'серпня', 'вересня', 'жовтня', 'листопада', 'грудня']
 const MONTHS_NOM = ['січень', 'лютий', 'березень', 'квітень', 'травень', 'червень', 'липень', 'серпень', 'вересень', 'жовтень', 'листопад', 'грудень']
@@ -18,7 +16,7 @@ const MONTHS_LOC = ['січні', 'лютому', 'березні', 'квітн�
 
 const NUM = new Intl.NumberFormat('uk-UA', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 const money = (n: number) => NUM.format(n)
-const uah = (n: number) => `${NUM.format(n * UAH_RATE)} ₴`
+const uah = (n: number) => `${NUM.format(n)} ₴`
 
 const DAY = 86_400_000
 const addDays = (iso: string, n: number) => new Date(Date.parse(iso + 'T00:00:00Z') + n * DAY).toISOString().slice(0, 10)
@@ -40,15 +38,20 @@ interface Week {
   future: boolean // тиждень ще не почався
 }
 
-type Cell = { all: number; inMonth: number }
+/** all/inMonth — у валюті показу, uah/uahIn — у гривні за курсом НБУ на день кожної витрати */
+type Cell = { all: number; inMonth: number; uah: number; uahIn: number }
 
-/** Розділ «Тижні × тип бюджету»: витрати по календарних тижнях пн–нд обраного місяця в доларах і гривнях. */
+/** Розділ «Тижні × тип бюджету»: витрати по календарних тижнях пн–нд обраного місяця у валюті показу й у гривнях. */
 export default function BudgetWeeks({ period, launches }: { period: string; launches: Launch[] }) {
   const isMonth = /^\d{4}-\d{2}$/.test(period)
   const month = isMonth ? period : null
   const data = useAdsetSpend(month)
   const daily = useDailySpend(month)
   const today = kyivDay()
+  useMoneyVersion()
+  const cur = displayCurrency()
+  /** Другий рядок у гривнях — лише коли суми показано не в гривні. */
+  const showUah = cur !== 'UAH'
 
   const table = useMemo(() => {
     if (!month || !data.rows || !data.since || !data.until) return null
@@ -74,27 +77,32 @@ export default function BudgetWeeks({ period, launches }: { period: string; laun
       weeks.push({ n, start: s, end: e, outside, partial: e >= today && s <= today, future: s > today })
     }
     const cells = new Map<BudgetCategory, Cell[]>()
-    const totals: Cell[] = weeks.map(() => ({ all: 0, inMonth: 0 }))
+    const empty = (): Cell => ({ all: 0, inMonth: 0, uah: 0, uahIn: 0 })
+    const totals: Cell[] = weeks.map(empty)
     for (const r of data.rows) {
       const w = Math.floor((Date.parse(r.day) - Date.parse(data.since)) / (7 * DAY))
       if (w < 0 || w >= weeks.length) continue
       const cat = catOf(r.adset_id, r.adset_name, r.campaign_name)
-      if (!cells.has(cat)) cells.set(cat, weeks.map(() => ({ all: 0, inMonth: 0 })))
+      if (!cells.has(cat)) cells.set(cat, weeks.map(empty))
       const inMonth = r.day.slice(0, 7) === month
       for (const c of [cells.get(cat)![w], totals[w]]) {
+        const u = r.spend_uah ?? 0
         c.all += r.spend
-        if (inMonth) c.inMonth += r.spend
+        c.uah += u
+        if (inMonth) { c.inMonth += r.spend; c.uahIn += u }
       }
     }
     const rows = BUDGET_CATEGORIES.filter(c => cells.get(c.key)?.some(x => x.all > 0)).map(c => ({
       ...c,
       cells: cells.get(c.key)!,
       month: cells.get(c.key)!.reduce((s, x) => s + x.inMonth, 0),
+      monthUah: cells.get(c.key)!.reduce((s, x) => s + x.uahIn, 0),
     }))
     const monthTotal = totals.reduce((s, x) => s + x.inMonth, 0)
+    const monthUah = totals.reduce((s, x) => s + x.uahIn, 0)
     const before = weeks.length ? totals[0].all - totals[0].inMonth : 0
     const after = weeks.length > 1 ? totals[weeks.length - 1].all - totals[weeks.length - 1].inMonth : 0
-    return { weeks, rows, totals, monthTotal, before, after }
+    return { weeks, rows, totals, monthTotal, monthUah, before, after }
   }, [month, data.rows, data.since, data.until, launches, today])
 
   // Звірка з денним розрізом по кабінетах — лише завершені дні місяця (сьогоднішні дані Meta ще змінюються)
@@ -112,18 +120,20 @@ export default function BudgetWeeks({ period, launches }: { period: string; laun
     if (!month || !table || !table.rows.length) return null
     const nom = MONTHS_NOM[monthIdx(`${month}-01`)]
     const notes = ['Колонки — справжні календарні тижні пн–нд. «Разом» — лише дні обраного місяця.']
-    if (table.before > 0) notes.push(`Перший тиждень захоплює ${extraDays(table.weeks[0].outside)!.slice(2)} — ${fmtUsdCents(table.before)} з попереднього місяця не входять у «Разом».`)
-    if (table.after > 0) notes.push(`Останній тиждень заходить у наступний місяць — ${fmtUsdCents(table.after)} не входять у «Разом».`)
+    if (table.before > 0) notes.push(`Перший тиждень захоплює ${extraDays(table.weeks[0].outside)!.slice(2)} — ${fmtMoneyCents(table.before)} з попереднього місяця не входять у «Разом».`)
+    if (table.after > 0) notes.push(`Останній тиждень заходить у наступний місяць — ${fmtMoneyCents(table.after)} не входять у «Разом».`)
     if (table.weeks.some(w => w.partial)) notes.push('Тиждень з позначкою «неповний» ще триває — суми зростатимуть.')
     if (table.weeks.some(w => w.future)) notes.push('Тижні з позначкою «попереду» ще не почалися.')
-    if (check && Math.abs(check.diff) >= 0.01) notes.push(`Підсумок за завершені дні відрізняється від денного розрізу по кабінетах на ${fmtUsdCents(Math.abs(check.diff))}${Math.abs(check.diff) < 1 ? ' — округлення Meta по групах' : ' — дані Meta ще оновлюються'}.`)
-    notes.push(`Гривня — перерахунок за фіксованим курсом ${UAH_RATE} ₴/$, а не курс на дату кожної транзакції.`)
+    if (check && Math.abs(check.diff) >= 0.01) notes.push(`Підсумок за завершені дні відрізняється від денного розрізу по кабінетах на ${fmtMoneyCents(Math.abs(check.diff))}${Math.abs(check.diff) < 1 ? ' — округлення Meta по групах' : ' — дані Meta ще оновлюються'}.`)
+    if (showUah) notes.push(`Гривня — за офіційним курсом НБУ на день кожної витрати (у середньому ${avgRate(table.monthUah, table.monthTotal)} ₴/${curLabel(cur)} за ${nom}).`)
+    else notes.push('Суми — у гривні за офіційним курсом НБУ на день кожної витрати.')
     notes.push('Тип бюджету — з запуску в застосунку за ID групи; для груп, яких там немає, — за назвою групи в кабінеті.')
     return {
       month,
       monthName: monthLabel(month, true),
       nom,
-      rate: UAH_RATE,
+      currency: cur,
+      avgRate: showUah && table.monthTotal ? table.monthUah / table.monthTotal : null,
       weeks: table.weeks.map(w => ({
         n: w.n,
         range: `${dm(w.start)}–${dm(w.end)}`,
@@ -135,9 +145,15 @@ export default function BudgetWeeks({ period, launches }: { period: string; laun
       totals: table.totals.map(c => c.all),
       totalsIn: table.totals.map(c => c.inMonth),
       monthTotal: table.monthTotal,
+      uah: showUah ? {
+        rows: table.rows.map(r => ({ cells: r.cells.map(c => c.uah), total: r.monthUah })),
+        totals: table.totals.map(c => c.uah),
+        totalsIn: table.totals.map(c => c.uahIn),
+        monthTotal: table.monthUah,
+      } : null,
       notes,
     }
-  }, [month, table, check])
+  }, [month, table, check, cur, showUah])
 
   const [exporting, setExporting] = useState<ExportFormat | null>(null)
   const [exportErr, setExportErr] = useState<string | null>(null)
@@ -175,7 +191,7 @@ export default function BudgetWeeks({ period, launches }: { period: string; laun
       <div className="bw-head">
         <div className="bw-title">
           <h2 id="bw-title">Тижні × тип бюджету</h2>
-          <p className="muted small">долар зверху, гривня під ним за курсом {UAH_RATE} ₴/$ · колонки — справжні календарні тижні, «Разом» — лише {nom}</p>
+          <p className="muted small">{showUah ? `${curLabel(cur)} зверху, гривня під ним за курсом НБУ на день витрат` : 'у гривні за курсом НБУ на день витрат'} · колонки — справжні календарні тижні, «Разом» — лише {nom}</p>
         </div>
         {report && (
           <ExportMenu
@@ -186,8 +202,8 @@ export default function BudgetWeeks({ period, launches }: { period: string; laun
             title="Завантажити тижневий звіт за типами бюджету"
             head={`Тижні × тип бюджету · ${report.monthName}`}
             notes={{
-              xlsx: 'Дві таблиці — у доларах і в гривнях — з підсумками по тижнях і за місяць',
-              pdf: 'Одна сторінка: обидві таблиці й пояснення до тижнів на межі місяця',
+              xlsx: showUah ? `Дві таблиці — у ${curLabel(cur)} і в гривнях — з підсумками по тижнях і за місяць` : 'Таблиця з підсумками по тижнях і за місяць',
+              pdf: showUah ? 'Одна сторінка: обидві таблиці й пояснення до тижнів на межі місяця' : 'Одна сторінка: таблиця й пояснення до тижнів на межі місяця',
             }}
           />
         )}
@@ -223,16 +239,16 @@ export default function BudgetWeeks({ period, launches }: { period: string; laun
                 {table.rows.map(r => (
                   <tr key={r.key}>
                     <th scope="row" className="bw-type"><span className="bw-dot" style={{ background: r.color }} />{r.label}</th>
-                    {r.cells.map((c, i) => <Num key={i} c={c} split={table.weeks[i].outside.length > 0} loc={loc} future={table.weeks[i].future} />)}
-                    <td className="bw-sum"><b>{money(r.month)}</b><span className="bw-uah">{uah(r.month)}</span></td>
+                    {r.cells.map((c, i) => <Num key={i} c={c} split={table.weeks[i].outside.length > 0} loc={loc} future={table.weeks[i].future} showUah={showUah} />)}
+                    <td className="bw-sum"><b>{money(r.month)}</b>{showUah && <span className="bw-uah">{uah(r.monthUah)}</span>}</td>
                   </tr>
                 ))}
               </tbody>
               <tfoot>
                 <tr>
                   <th scope="row" className="bw-type">Загальний підсумок</th>
-                  {table.totals.map((c, i) => <Num key={i} c={c} split={table.weeks[i].outside.length > 0} loc={loc} future={table.weeks[i].future} />)}
-                  <td className="bw-sum"><b>{money(table.monthTotal)}</b><span className="bw-uah">{uah(table.monthTotal)}</span></td>
+                  {table.totals.map((c, i) => <Num key={i} c={c} split={table.weeks[i].outside.length > 0} loc={loc} future={table.weeks[i].future} showUah={showUah} />)}
+                  <td className="bw-sum"><b>{money(table.monthTotal)}</b>{showUah && <span className="bw-uah">{uah(table.monthUah)}</span>}</td>
                 </tr>
               </tfoot>
             </table>
@@ -240,14 +256,14 @@ export default function BudgetWeeks({ period, launches }: { period: string; laun
 
           <p className="muted small bw-foot">
             Колонки — справжні календарні тижні пн–нд.
-            {table.before > 0 && <> Перший тиждень захоплює {extraDays(table.weeks[0].outside)!.slice(2)} і приносить {fmtUsdCents(table.before)} з попереднього місяця — у колонці «Разом» їх немає, там лише {nom}.</>}
-            {table.after > 0 && <> Останній тиждень заходить у наступний місяць ({fmtUsdCents(table.after)}) — у «Разом» ці дні теж не входять.</>}
+            {table.before > 0 && <> Перший тиждень захоплює {extraDays(table.weeks[0].outside)!.slice(2)} і приносить {fmtMoneyCents(table.before)} з попереднього місяця — у колонці «Разом» їх немає, там лише {nom}.</>}
+            {table.after > 0 && <> Останній тиждень заходить у наступний місяць ({fmtMoneyCents(table.after)}) — у «Разом» ці дні теж не входять.</>}
             {check && (Math.abs(check.diff) < 0.01
-              ? <> Підсумок за завершені дні збігається з денним розрізом по кабінетах до цента.</>
+              ? <> Підсумок за завершені дні збігається з денним розрізом по кабінетах до копійки.</>
               : Math.abs(check.diff) < 1
-                ? <> Підсумок за завершені дні відрізняється від денного розрізу на {fmtUsdCents(Math.abs(check.diff))} — округлення Meta по групах.</>
-                : <> Підсумок за завершені дні відрізняється від денного розрізу на {fmtUsdCents(Math.abs(check.diff))} — дані Meta ще оновлюються, перевірте пізніше.</>)}
-            {' '}У гривні — {uah(table.monthTotal)} за фіксованим курсом {UAH_RATE} ₴/$; це перерахунок підсумків, а не курс на дату кожної транзакції.
+                ? <> Підсумок за завершені дні відрізняється від денного розрізу на {fmtMoneyCents(Math.abs(check.diff))} — округлення Meta по групах.</>
+                : <> Підсумок за завершені дні відрізняється від денного розрізу на {fmtMoneyCents(Math.abs(check.diff))} — дані Meta ще оновлюються, перевірте пізніше.</>)}
+            {showUah && <>{' '}У гривні — {uah(table.monthUah)} за офіційним курсом НБУ на день кожної витрати (у середньому {avgRate(table.monthUah, table.monthTotal)} ₴/{curLabel(cur)}).</>}
             {' '}Тип бюджету — з запуску в застосунку за ID групи, а для груп, яких там немає, — за назвою групи в кабінеті.
           </p>
         </>
@@ -256,12 +272,14 @@ export default function BudgetWeeks({ period, launches }: { period: string; laun
   )
 }
 
-function Num({ c, split, loc, future }: { c: Cell; split: boolean; loc: string; future: boolean }) {
+const avgRate = (uahSum: number, sum: number) => (sum ? NUM.format(uahSum / sum) : '—')
+
+function Num({ c, split, loc, future, showUah }: { c: Cell; split: boolean; loc: string; future: boolean; showUah: boolean }) {
   if (future) return <td><span className="bw-usd muted">—</span></td>
   return (
     <td>
       <span className="bw-usd">{money(c.all)}</span>
-      <span className="bw-uah">{uah(c.all)}</span>
+      {showUah && <span className="bw-uah">{uah(c.uah)}</span>}
       {split && c.all > 0 && <span className="bw-in">у {loc} {money(c.inMonth)}</span>}
     </td>
   )
