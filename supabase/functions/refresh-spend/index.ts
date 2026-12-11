@@ -25,9 +25,12 @@ const RECENT_DAYS = 14 // минулі події, по яких ще дотяг
  */
 // deno-lint-ignore no-explicit-any
 async function accountsOf(admin: any, ids: string[], token: string) {
-  const { data: accs, error } = await admin.from('ad_accounts').select('id').eq('active', true)
+  const { data: accs, error } = await admin.from('ad_accounts').select('id,currency').eq('active', true).order('position').order('id')
   if (error) throw new Error('Не вдалося прочитати кабінети з налаштувань: ' + error.message)
   const active = new Set<string>((accs ?? []).map((a: { id: string }) => a.id))
+  // Валюта кожного кабінету; основна — першого активного (у ній рахуємо підсумки звіту)
+  const curOf = new Map<string, string>((accs ?? []).map((a: { id: string; currency: string }) => [a.id, a.currency]))
+  const base: string = accs?.[0]?.currency ?? 'USD'
   const known = new Map<string, string>()
   const uniq = [...new Set(ids.filter(id => /^\d+$/.test(id)))]
   for (let i = 0; i < uniq.length; i += 300) {
@@ -63,7 +66,16 @@ async function accountsOf(admin: any, ids: string[], token: string) {
     if (acc && active.has(acc)) accOf.set(id, acc)
     else unknown.push({ id, error: acc ? `Кабінет ${acc} вимкнено або не додано в «Налаштуваннях»` : 'Групу не знайдено в жодному доступному кабінеті' })
   }
-  return { accOf, unknown }
+  return { accOf, unknown, curOf, base }
+}
+
+/** Останні курси НБУ (гривень за 1 одиницю) — для підсумків звіту в основній валюті, коли кабінети в різних валютах. */
+// deno-lint-ignore no-explicit-any
+async function latestRates(admin: any): Promise<Map<string, number>> {
+  const { data } = await admin.from('fx_rates').select('code,uah').order('day', { ascending: false }).limit(60)
+  const m = new Map<string, number>([['UAH', 1]])
+  for (const r of (data ?? []) as { code: string; uah: number }[]) if (!m.has(r.code)) m.set(r.code, Number(r.uah))
+  return m
 }
 
 type Row = { adset_id?: string; spend?: string }
@@ -303,9 +315,11 @@ Deno.serve(async req => {
   let result: Awaited<ReturnType<typeof fetchSpend>>
   let adsets: Awaited<ReturnType<typeof fetchAdsets>>
   let impressions: Awaited<ReturnType<typeof fetchImpressionDays>>
+  let money!: { accOf: Map<string, string>; curOf: Map<string, string>; base: string; rates: Map<string, number> }
   try {
     const timed = <T,>(name: string, p: Promise<T>) => p.finally(() => console.log(`${name}: ${Date.now() - started} ms`))
-    const { accOf, unknown } = await timed('accounts', accountsOf(admin, ids, token))
+    const { accOf, unknown, curOf, base } = await timed('accounts', accountsOf(admin, ids, token))
+    money = { accOf, curOf, base, rates: await latestRates(admin) }
     ;[result, adsets, impressions] = await Promise.all([
       timed('spend', fetchSpend(ids, accOf, unknown, token)),
       timed('adsets', fetchAdsets(ids, token, deadline)),
@@ -317,7 +331,14 @@ Deno.serve(async req => {
 
   const now = new Date().toISOString()
   const snap = (r: (typeof rows)[number]) => ({ id: r.id, row_no: r.row_no, source: r.source, event_name: r.event_name, city: r.city, event_date: r.event_date })
-  const changes: (ReturnType<typeof snap> & { from: number | null; to: number })[] = []
+  const changes: (ReturnType<typeof snap> & { from: number | null; to: number; currency: string })[] = []
+  // Сума у валюті кабінету групи → основна валюта (за останнім курсом НБУ; якщо курсу немає — без перерахунку)
+  const curOfAdset = (id: string) => money.curOf.get(money.accOf.get(id) ?? '') ?? money.base
+  const toBase = (v: number, cur: string) => {
+    if (cur === money.base) return v
+    const a = money.rates.get(cur), b = money.rates.get(money.base)
+    return a && b ? (v * a) / b : v
+  }
   let total = 0
   let before = 0
   let noImpressions = 0
@@ -355,12 +376,13 @@ Deno.serve(async req => {
     if (!spendFailed && !(v === undefined && Number(r.spent_usd) > 0)) {
       if (v === undefined) noImpressions++
       const spent = Math.round((v ?? 0) * 100) / 100
-      total += spent
-      before += Number(r.spent_usd ?? 0)
+      const cur = curOfAdset(id)
+      total += toBase(spent, cur)
+      before += toBase(Number(r.spent_usd ?? 0), cur)
       patch.spent_synced_at = now
       if (Number(r.spent_usd) !== spent || r.spent_usd === null) {
         patch.spent_usd = spent
-        changes.push({ ...snap(r), from: r.spent_usd === null ? null : Number(r.spent_usd), to: spent })
+        changes.push({ ...snap(r), from: r.spent_usd === null ? null : Number(r.spent_usd), to: spent, currency: cur })
       }
     }
     if (Object.keys(patch).length) patches.push({ id: r.id, patch })
@@ -378,7 +400,7 @@ Deno.serve(async req => {
     return json({ error: `Meta не повернула дані: ${result.failed[0].error}`, failed: result.failed }, 502)
 
   const round = (n: number) => Math.round(n * 100) / 100
-  changes.sort((a, b) => Math.abs(b.to - (b.from ?? 0)) - Math.abs(a.to - (a.from ?? 0)))
+  changes.sort((a, b) => Math.abs(toBase(b.to - (b.from ?? 0), b.currency)) - Math.abs(toBase(a.to - (a.from ?? 0), a.currency)))
   // Групи, яких Meta не віддала, — з подіями, до яких вони прив'язані
   const failed = result.failed.map(f => ({ ...f, launches: rows.filter(r => r.adset_id!.trim() === f.id).map(snap) }))
   const report = {
@@ -390,6 +412,9 @@ Deno.serve(async req => {
     no_impressions: noImpressions,
     total: round(total),
     delta: round(total - before),
+    /** валюта total і delta; changes[].currency — валюта кабінету кожної групи */
+    currency: money.base,
+    converted: changes.some(c => c.currency !== money.base) || new Set(money.curOf.values()).size > 1,
     changes,
     failed,
     status_updated: statusChanges.length,

@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { supabase } from '../supabase'
 import type { Launch, TicketSnapshot } from '../types'
+import { convert, displayCurrency, launchCurrency, useMoneyVersion } from './money'
 
 /** Картка запуску доступна для таблиці 2026 року, якщо старт РК або сама подія — від 01.09.2026
  *  (довгі кампанії, запущені раніше, з подією восени — теж). */
@@ -222,7 +223,23 @@ export function useLaunchCard(launch: Launch | undefined) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id])
 
-  return { stats, daily, loaded, syncing, statsErr, refreshStats, setAdsetStatus, setAdStatus, ads, adsSyncing, adsErr, refreshAds, snapshots, salesSyncing, salesErr, refreshSales }
+  // Витрати з Meta приходять у валюті кабінету — показуємо у вибраній валюті за курсом НБУ на день
+  const money = useMoneyVersion()
+  const cur = launch ? launchCurrency(launch) : null
+  const shown = useMemo(() => {
+    void money
+    const disp = displayCurrency()
+    if (!cur || cur === disp) return { stats, daily, ads }
+    const lastDay = daily.length ? daily[daily.length - 1].day : launch?.last_impression_date ?? null
+    const c = (v: number, day: string | null) => convert(v, cur, day, disp)
+    return {
+      stats: stats && { ...stats, spend: stats.spend == null ? null : c(Number(stats.spend), lastDay) },
+      daily: daily.map(d => ({ ...d, spend: c(d.spend, d.day) })),
+      ads: ads && { ...ads, ads: ads.ads.map(a => (a.stats ? { ...a, stats: { ...a.stats, spend: c(Number(a.stats.spend), lastDay) } } : a)) },
+    }
+  }, [stats, daily, ads, cur, money, launch?.last_impression_date])
+
+  return { stats: shown.stats, daily: shown.daily, loaded, syncing, statsErr, refreshStats, setAdsetStatus, setAdStatus, ads: shown.ads, adsSyncing, adsErr, refreshAds, snapshots, salesSyncing, salesErr, refreshSales }
 }
 
 /** Рядки без показів на краях (Meta інколи повертає нулі після зупинки) відкидаємо. */

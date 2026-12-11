@@ -1,7 +1,8 @@
 import { useEffect } from 'react'
-import { fmtDate, fmtDateTime, fmtNum, fmtUsd, fmtUsdCents, launchNo } from '../lib/format'
+import { fmtDate, fmtDateTime, fmtNum, fmtMoney, fmtMoneyCents, launchNo } from '../lib/format'
 import type { SpendChange, SpendReport, StatusChange } from '../lib/activity'
 import { Icon } from './Icon'
+import { baseCurrency } from '../lib/money'
 
 const SHOWN = 30
 const STATUS_SHOWN = 15
@@ -9,7 +10,8 @@ const STATUS_SHOWN = 15
 /** «Стоп (Статус показа: Завершена)» → «Завершена». */
 const shortStatus = (s: string | null) => (s ? s.replace(/^(?:Стоп|Активна) \(Статус показа: (.+)\)$/, '$1') : '—')
 
-const signed = (n: number) => (n === 0 ? fmtUsdCents(0) : `${n > 0 ? '+' : '−'}${fmtUsdCents(Math.abs(n))}`)
+/** Суми звіту — у валюті кабінету групи (без перерахунку), підсумки — в основній валюті простору. */
+const signed = (n: number, cur: string) => (n === 0 ? fmtMoneyCents(0, cur) : `${n > 0 ? '+' : '−'}${fmtMoneyCents(Math.abs(n), cur)}`)
 
 /** Міні-звіт після натискання «Оновити витрати»: витрати, статуси груп і дати показів — що змінилось, чого Meta не віддала. */
 export default function SpendReportDialog({ report, onClose, onOpen }: {
@@ -24,6 +26,7 @@ export default function SpendReportDialog({ report, onClose, onOpen }: {
   }, [onClose])
 
   const rest = report.changes.length - SHOWN
+  const base = report.currency ?? baseCurrency()
   const statuses = report.status_changes ?? []
   return (
     <div className="modal-backdrop" onClick={e => e.target === e.currentTarget && onClose()}>
@@ -39,8 +42,8 @@ export default function SpendReportDialog({ report, onClose, onOpen }: {
         <div className="sr-stats">
           <div><span>Перевірено</span><b>{fmtNum(report.checked)}</b><small>{fmtNum(report.adsets)} груп у Meta</small></div>
           <div><span>Змінено</span><b>{fmtNum(report.updated)}</b><small>{report.no_impressions ? `${fmtNum(report.no_impressions)} ще без показів` : 'подій'}</small></div>
-          <div><span>Приріст</span><b className={report.delta > 0 ? 'up' : undefined}>{signed(report.delta)}</b><small>за це оновлення</small></div>
-          <div><span>Разом витрачено</span><b>{fmtUsd(report.total)}</b><small>по перевірених подіях</small></div>
+          <div><span>Приріст</span><b className={report.delta > 0 ? 'up' : undefined}>{signed(report.delta, base)}</b><small>за це оновлення</small></div>
+          <div><span>Разом витрачено</span><b>{fmtMoney(report.total, base)}</b><small>по перевірених подіях</small></div>
         </div>
 
         {report.status_updated !== undefined && (
@@ -97,6 +100,7 @@ export default function SpendReportDialog({ report, onClose, onOpen }: {
 
 function ChangeRow({ c, onOpen }: { c: SpendChange; onOpen: () => void }) {
   const d = c.to - (c.from ?? 0)
+  const cur = c.currency ?? baseCurrency()
   return (
     <li>
       <button className="sr-row" onClick={onOpen} title="Відкрити запуск">
@@ -106,9 +110,9 @@ function ChangeRow({ c, onOpen }: { c: SpendChange; onOpen: () => void }) {
           <span className="muted small">{[c.city, c.event_date ? fmtDate(c.event_date) : null].filter(Boolean).join(' · ')}</span>
         </span>
         <span className="sr-sum">
-          <span className="muted small">{c.from === null ? '—' : fmtUsdCents(c.from)} → </span>{fmtUsdCents(c.to)}
+          <span className="muted small">{c.from === null ? '—' : fmtMoneyCents(c.from, cur)} → </span>{fmtMoneyCents(c.to, cur)}
         </span>
-        <span className={'sr-delta' + (d > 0 ? ' up' : '')}>{signed(d)}</span>
+        <span className={'sr-delta' + (d > 0 ? ' up' : '')}>{signed(d, cur)}</span>
       </button>
     </li>
   )

@@ -4,6 +4,7 @@ import { adsManagerUrl, campaignName, daysUntil, eventTimeSource, fmtDate, launc
 import { Icon } from './Icon'
 import { REPORT_ACCEPT } from './ReportButton'
 import { downloadReport, openReport, uniqueLabel } from '../lib/useReports'
+import { currencySymbol, launchCurrency, nativeLaunch } from '../lib/money'
 
 interface Props {
   launch: Launch | null
@@ -56,7 +57,8 @@ const EDITABLE = Object.keys(EMPTY) as (keyof LaunchDraft)[]
 
 export default function LaunchEditor({ launch, seed, canEdit, suggestions, onClose, onSave, onDelete, onDuplicate, reports, onUploadReport, onRemoveReport }: Props) {
   const initial = useMemo<LaunchDraft>(() => {
-    const src: LaunchDraft = launch ?? { ...EMPTY, ...(seed ?? {}) }
+    // Суми редагуємо у валюті кабінету, а не у валюті показу
+    const src: LaunchDraft = launch ? nativeLaunch(launch) : nativeLaunch({ ...EMPTY, ...(seed ?? {}) })
     const out: LaunchDraft = {}
     for (const k of EDITABLE) (out as Record<string, unknown>)[k] = (src as Record<string, unknown>)[k] ?? (typeof EMPTY[k] === 'string' ? '' : EMPTY[k])
     return out
@@ -101,6 +103,7 @@ export default function LaunchEditor({ launch, seed, canEdit, suggestions, onClo
   })
 
   const name = campaignName(f)
+  const cur = currencySymbol(launchCurrency({ adset_id: f.adset_id ?? null, ad_account_id: launch?.ad_account_id ?? null }))
   const dleft = daysUntil(f.event_date ?? null)
   const amUrl = adsManagerUrl(f)
   const dirty = JSON.stringify(f) !== JSON.stringify(initial)
@@ -190,8 +193,8 @@ export default function LaunchEditor({ launch, seed, canEdit, suggestions, onClo
           <fieldset>
             <legend>Бюджет</legend>
             <div className="fgrid">
-              <label className="field"><span>Добовий бюджет, $</span><input {...num('daily_budget')} /></label>
-              <label className="field"><span>Загальний бюджет, $</span><input {...num('total_budget')} /></label>
+              <label className="field"><span>Добовий бюджет, {cur}</span><input {...num('daily_budget')} /></label>
+              <label className="field"><span>Загальний бюджет, {cur}</span><input {...num('total_budget')} /></label>
               <label className="field span-2"><span>Уточнення бюджету</span><textarea rows={2} {...txt('budget_note')} placeholder="напр. з 10.01 по 20.01, продовжено…" /></label>
             </div>
           </fieldset>
@@ -213,7 +216,7 @@ export default function LaunchEditor({ launch, seed, canEdit, suggestions, onClo
               <label className="field span-2"><span>Статус групи у кабінеті META</span><input {...txt('meta_status')} /></label>
               <label className="field"><span>Перший день з показами</span><input {...date('first_impression_date')} /></label>
               <label className="field"><span>Останній день з показами</span><input {...date('last_impression_date')} /></label>
-              <label className="field"><span>Витрачено, $</span><input {...num('spent_usd')} /></label>
+              <label className="field"><span>Витрачено, {cur}</span><input {...num('spent_usd')} /></label>
               <label className="field"><span>Посилання в оголошенні</span><input {...txt('meta_ad_link')} /></label>
               <label className="field span-2"><span>Примітка (Meta)</span><textarea rows={2} {...txt('meta_comment')} /></label>
             </div>

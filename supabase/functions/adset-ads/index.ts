@@ -93,7 +93,14 @@ const soft = async <T,>(p: Promise<T>): Promise<T | null> => { try { return awai
 
 const num = (v: unknown) => (v === undefined || v === null || v === '' ? 0 : Number(v))
 const money = (minor: unknown) => (minor === undefined || minor === null || minor === '' ? null : Number(minor) / 100)
-const usd = (n: number | null) => (n === null ? null : '$' + n.toLocaleString('uk-UA', { minimumFractionDigits: n % 1 ? 2 : 0, maximumFractionDigits: 2 }))
+const SYMBOL: Record<string, string> = { USD: '$', EUR: '€', UAH: '₴', PLN: 'zł', GBP: '£', CZK: 'Kč', CHF: 'CHF' }
+/** Сума у валюті кабінету: «$12» для долара, «12 zł» для інших. */
+const moneyFmt = (cur: string) => (n: number | null) => {
+  if (n === null) return null
+  const t = n.toLocaleString('uk-UA', { minimumFractionDigits: n % 1 ? 2 : 0, maximumFractionDigits: 2 })
+  const s = SYMBOL[cur] ?? cur
+  return cur === 'USD' ? s + t : `${t} ${s}`
+}
 const purchases = (a: { action_type: string; value: string }[] | undefined) => {
   for (const t of PURCHASE) {
     const hit = a?.find(x => x.action_type === t)
@@ -135,7 +142,8 @@ const PLATFORM: Record<string, string> = { facebook: 'Facebook', instagram: 'Ins
 const uniq = (xs: unknown[]) => [...new Set(xs.filter((x): x is string => typeof x === 'string' && x.trim() !== '').map(s => s.trim()))]
 
 /** Налаштування групи у вигляді рядків «назва — значення». */
-function settings(a: Any): [string, string][] {
+function settings(a: Any, currency = 'USD'): [string, string][] {
+  const usd = moneyFmt(currency)
   const rows: [string, string | null | undefined][] = []
   const c = a.campaign ?? {}
   rows.push(['Кампанія', c.name])
@@ -279,6 +287,10 @@ Deno.serve(async req => {
     return json({ ok: false, error })
   }
 
+  // Валюта кабінету — для бюджетів і ставок у налаштуваннях групи
+  const { data: accRow } = await admin.from('ad_accounts').select('currency').eq('id', account).maybeSingle()
+  const currency: string = accRow?.currency ?? 'USD'
+
   try {
     const [adset, ads, insights] = await Promise.all([
       get(adsetId, {
@@ -368,7 +380,7 @@ Deno.serve(async req => {
       status: adset.status,
       effective_status: adset.effective_status,
       campaign: adset.campaign ? { id: adset.campaign.id, name: adset.campaign.name } : null,
-      settings: settings(adset),
+      settings: settings(adset, currency),
       raw: adset,
     }
     await save({ adset: adsetOut, ads: out, error: null })

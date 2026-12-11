@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { supabase } from '../supabase'
+import { baseCurrency, withSymbol } from './money'
 import type { LaunchReport } from '../types'
 import { logActivity } from './activity'
 
@@ -124,7 +125,7 @@ export function reportLabel(r: LaunchReport) {
   const fmt = (d: string | null) => (d ? d.slice(8, 10) + '.' + d.slice(5, 7) : '…')
   const parts: string[] = []
   if (r.period_start || r.period_end) parts.push(`${fmt(r.period_start)}–${fmt(r.period_end)}${r.ongoing ? ' (триває)' : ''}`)
-  if (r.spent_usd != null) parts.push(`$${Number(r.spent_usd).toFixed(2)}`)
+  if (r.spent_usd != null) parts.push(withSymbol(Number(r.spent_usd).toFixed(2), baseCurrency())) // сума зі скріну — у валюті кабінету
   if (r.is_mobile) parts.push('моб.')
   return parts.join(' · ') || r.file_name
 }

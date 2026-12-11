@@ -61,17 +61,9 @@ export function fmtNum(n: number | null | undefined, digits = 0): string {
   return digits ? nf2.format(n) : nf0.format(n)
 }
 
-export function fmtUsd(n: number | null | undefined): string {
-  if (n === null || n === undefined) return '—'
-  return '$' + nf2.format(n)
-}
-
-/** Сума в доларах завжди з центами: $518,40 (для звітів про зміни, де важлива точність). */
-const nfCents = new Intl.NumberFormat('uk-UA', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
-export function fmtUsdCents(n: number | null | undefined): string {
-  if (n === null || n === undefined) return '—'
-  return '$' + nfCents.format(n)
-}
+/** Суми — у валюті показу (див. lib/money). */
+export { fmtMoney, fmtMoneyCents } from './money'
+import { curLabel } from './money'
 
 export function campaignName(l: Partial<Launch>): string {
   return [l.campaign_type ?? '', l.city ?? '', fmtDate(l.event_date ?? null).replace('—', ''), l.event_name ?? ''].join(' / ')
@@ -122,7 +114,7 @@ export function toCsv(rows: Launch[]): string {
     ['Перший день з показами', l => fmtDate(l.first_impression_date)],
     ['Останній день з показами', l => fmtDate(l.last_impression_date)],
     ['Планове завершення (Meta)', l => (l.adset_end ? fmtDate(kyivDate(l.adset_end)) : null)],
-    ['Витрати META, $', l => l.spent_usd],
+    [`Витрати META, ${curLabel()}`, l => l.spent_usd],
     ['Квитків продано, шт', l => soldOf(l)],
     ['У реалізації, шт', l => (l.tickets_sold != null ? reservedOf(l) : null)],
     ['Разом у звіті, шт', l => l.tickets_sold],

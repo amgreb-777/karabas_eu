@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useState } from 'react'
 import { StackedColumnChart, type StackDatum, type StackSeries } from './Charts'
 import { Icon } from './Icon'
-import { fmtDateTime, fmtNum, fmtUsd, fmtUsdCents, monthLabel } from '../lib/format'
+import { fmtDateTime, fmtNum, fmtMoney, fmtMoneyCents, monthLabel } from '../lib/format'
 import { kyivDay, useDailySpend, type AccountSpend } from '../lib/accountSpend'
 import ExportMenu, { type ExportFormat } from './ExportMenu'
 import { logActivity } from '../lib/activity'
 import type { MonthlyReport, MonthlyRow } from '../lib/dynamicsExport'
 import { useActiveAccountIds } from '../lib/accounts'
+import { curLabel, isConverted, withSymbol } from '../lib/money'
 
 /** Колір закріплений за позицією кабінету в «Налаштуваннях». */
 const COLORS = ['var(--acc-1)', 'var(--acc-2)', 'var(--acc-3)', 'var(--acc-4)']
@@ -43,7 +44,7 @@ const compact = (n: number) =>
   n >= 1e6 ? (n / 1e6).toLocaleString('uk-UA', { maximumFractionDigits: 1 }) + 'M' : n >= 1e4 ? fmtNum(n / 1000) + 'k' : fmtNum(n)
 const pct = (a: number, b: number) => (b ? ((a / b) * 100).toFixed(2).replace('.', ',') + '%' : '—')
 const delta = (a: number, b: number) => (b ? `${a >= b ? '+' : '−'}${Math.abs(Math.round(((a - b) / b) * 100))}%` : '')
-const usd0 = (n: number) => '$' + fmtNum(n)
+const usd0 = (n: number) => withSymbol(fmtNum(n))
 
 /** Сума метрик по кабінетах для кожного «слота» (день місяця або місяць року). */
 function bucket(rows: AccountSpend[], slotOf: (day: string) => string | null) {
@@ -77,9 +78,9 @@ const MONTHS_GEN = ['січня', 'лютого', 'березня', 'квітн�
 const MONTHS_NOM = ['січень', 'лютий', 'березень', 'квітень', 'травень', 'червень', 'липень', 'серпень', 'вересень', 'жовтень', 'листопад', 'грудень']
 const addDays = (day: string, n: number) => new Date(Date.parse(day + 'T00:00:00Z') + n * 86_400_000).toISOString().slice(0, 10)
 const dm = (day: string) => `${day.slice(8, 10)}.${day.slice(5, 7)}`
-const usdC = (n: number) => fmtUsdCents(n)
+const usdC = (n: number) => fmtMoneyCents(n)
 const pct2 = (n: number) => n.toFixed(2).replace('.', ',') + '%'
-const usd3 = (n: number) => '$' + n.toFixed(3).replace('.', ',')
+const usd3 = (n: number) => withSymbol(n.toFixed(3).replace('.', ','))
 
 type Totals = Record<Metric, number>
 /** CTR, CPM, CPC за період і їхній розкид по завершених днях (місяцях). */
@@ -343,6 +344,7 @@ export default function DailySpend({ period, onPeriodChange }: { period: string;
       rows: out,
       forecast: fc ? { value: fc.value, perDay: fc.perDay, from: dm(fc.from), to: dm(fc.to), left: fc.left } : null,
       synced: view.actual?.synced ?? null,
+      converted: isConverted(),
     }
   }, [main.rows, other.rows, period, cmp, idsKey, acc, today, curMonth, curYear, view.forecast, view.series, view.actual, order, single])
 
@@ -380,8 +382,8 @@ export default function DailySpend({ period, onPeriodChange }: { period: string;
   const split = acc === 'cmp' ? 'кабінети поруч' : accIdx >= 0 ? `лише кабінет ${accIdx + 1}` : 'з розбивкою за кабінетами'
   const pa = view.perAccount
   const byAcc = (f: Metric, fmt: (n: number) => string) => pa.map((v, i) => `К${i + 1}: ${fmt(v[f])}`).join(' · ')
-  const cpm = (sp: number, im: number) => (im ? fmtUsd(Math.round((sp / im) * 100000) / 100) : '—')
-  const cpc = (sp: number, cl: number) => (cl ? fmtUsd(Math.round((sp / cl) * 100) / 100) : '—')
+  const cpm = (sp: number, im: number) => (im ? fmtMoney(Math.round((sp / im) * 100000) / 100) : '—')
+  const cpc = (sp: number, cl: number) => (cl ? fmtMoney(Math.round((sp / cl) * 100) / 100) : '—')
 
   const rt = view.rates
   const vol = view.volume
@@ -451,7 +453,7 @@ export default function DailySpend({ period, onPeriodChange }: { period: string;
 
     <section className="card">
       <div className="card-head ds-head">
-        <h3>{title}, $ <span className="muted small">· {unit}</span></h3>
+        <h3>{title}, {curLabel()} <span className="muted small">· {unit}</span></h3>
         <div className="ds-controls">
           {ACC_VIEWS.length > 0 && (
             <div className="seg ds-acc" role="group" aria-label="Кабінети">
@@ -488,7 +490,7 @@ export default function DailySpend({ period, onPeriodChange }: { period: string;
       <div className="ds-stats" aria-busy={main.loading && !ready}>
         <div className="ds-stat">
           <span className="ds-stat-label">Витрачено · {name.toLowerCase()}</span>
-          <span className="ds-stat-value">{ready ? fmtUsdCents(t.spend) : '…'}</span>
+          <span className="ds-stat-value">{ready ? fmtMoneyCents(t.spend) : '…'}</span>
           <span className="ds-stat-sub">{!ready ? ' ' : single ? ' ' : accIdx >= 0 ? `${view.bothSpend ? Math.round((t.spend / view.bothSpend) * 100) : 0}% від усіх кабінетів` : byAcc('spend', v => usd0(Math.round(v)))}</span>
           {cmp && <span className="ds-stat-cmp">{cmpLine('spend', n => usd0(Math.round(n))) ?? 'Порівняння…'}</span>}
         </div>

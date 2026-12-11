@@ -2,13 +2,14 @@ import { useMemo, useState } from 'react'
 import type { Launch } from '../types'
 import type { ReportsApi } from '../lib/useReports'
 import { downloadReport, openReport, uniqueLabel } from '../lib/useReports'
-import { adsManagerUrl, daysUntil, eventTimeSource, fmtDate, fmtDateTime, fmtNum, fmtUsd, fmtUsdCents, launchNo, needsReport, TEATR_SOURCE } from '../lib/format'
+import { adsManagerUrl, daysUntil, eventTimeSource, fmtDate, fmtDateTime, fmtNum, fmtMoney, fmtMoneyCents, launchNo, needsReport, TEATR_SOURCE } from '../lib/format'
 import { fillDays, mergeDays, useLaunchCard } from '../lib/launchCard'
 import { eventPerTicket, reservedOf, salesByEvent, soldOf } from '../lib/tickets'
 import { metaSource, metricText, salesSource, sheetsSource, useSyncFreshness, type DataState, type SourceInfo } from '../lib/freshness'
 import { ColumnChart } from '../components/Charts'
 import { Icon } from '../components/Icon'
 import AdsetAds from '../components/AdsetAds'
+import { withSymbol } from '../lib/money'
 
 const WEEKDAY = new Intl.DateTimeFormat('uk-UA', { weekday: 'short', timeZone: 'UTC' })
 const weekday = (iso: string) => WEEKDAY.format(new Date(iso.slice(0, 10) + 'T00:00:00Z'))
@@ -109,6 +110,9 @@ export default function LaunchCard({ launch, allLaunches, loading, reports, canE
   const url = adsManagerUrl(l)
   const reps = reports.byLaunch.get(l.id) ?? []
   const detail = l.tickets_detail
+  // Суми продажів — у валюті звіту Karabas (колонка «Валюта»), без перерахунку
+  const salesCur = detail?.currency || 'UAH'
+  const salesSum = (n: number) => withSymbol(fmtNum(Math.round(n)), salesCur)
   // Реклама на проданий квиток: витрати всіх запусків цієї події / продані квитки (без «у реалізації»)
   const tix = eventPerTicket(l, byEvent)
   const updateSales = async () => {
@@ -216,12 +220,12 @@ export default function LaunchCard({ launch, allLaunches, loading, reports, canE
       </section>
 
       <section className="lc-kpis">
-        <Kpi label="Витрачено" value={spend == null ? 'не завантажено' : fmtUsdCents(spend)} muted={spend == null}
-          sub={[l.total_budget ? `з бюджету ${fmtUsd(l.total_budget)}` : l.daily_budget ? `${fmtUsd(l.daily_budget)} / день` : null, spendSub].filter(Boolean).join(' · ')} />
+        <Kpi label="Витрачено" value={spend == null ? 'не завантажено' : fmtMoneyCents(spend)} muted={spend == null}
+          sub={[l.total_budget ? `з бюджету ${fmtMoney(l.total_budget)}` : l.daily_budget ? `${fmtMoney(l.daily_budget)} / день` : null, spendSub].filter(Boolean).join(' · ')} />
         <Kpi label="Кліки по посиланню" {...mt(clicks)}
-          sub={clicks && metaSpend ? `${fmtUsdCents(metaSpend / clicks)} за клік` : zeroNote(clicks, 'кліків') ?? partialNote} />
+          sub={clicks && metaSpend ? `${fmtMoneyCents(metaSpend / clicks)} за клік` : zeroNote(clicks, 'кліків') ?? partialNote} />
         <Kpi label="Конверсії (покупки)" {...mt(purchases)}
-          sub={purchases && metaSpend ? `${fmtUsdCents(metaSpend / purchases)} за покупку` : zeroNote(purchases, 'покупок із реклами') ?? partialNote ?? 'покупки на сайті з Meta'} accent={!!purchases} />
+          sub={purchases && metaSpend ? `${fmtMoneyCents(metaSpend / purchases)} за покупку` : zeroNote(purchases, 'покупок із реклами') ?? partialNote ?? 'покупки на сайті з Meta'} accent={!!purchases} />
         <Kpi
           label="Квитків продано"
           value={l.tickets_sold != null ? fmtNum(soldOf(l)) : sales.state === 'loading' ? '…' : sales.state === 'none' ? 'немає у звіті' : 'не завантажено'}
@@ -229,22 +233,22 @@ export default function LaunchCard({ launch, allLaunches, loading, reports, canE
           sub={l.tickets_sold == null ? (sales.state === 'none' ? 'це не нуль: подію не знайдено у звітах продажів' : 'звіт продажів ще не завантажено')
             : [soldOf(l) === 0 ? 'справжній нуль за звітом' : null, sales.state === 'partial' ? 'останній звіт цю подію не містив' : null,
                reservedOf(l) ? `ще ${fmtNum(reservedOf(l))} у реалізації` : null,
-               tix.perTicket ? `≈ ${fmtUsdCents(tix.perTicket)} реклами на квиток` : null,
+               tix.perTicket ? `≈ ${fmtMoneyCents(tix.perTicket)} реклами на квиток` : null,
                lastSnap?.ticketsDelta != null ? `${lastSnap.ticketsDelta >= 0 ? '+' : '−'}${fmtNum(Math.abs(lastSnap.ticketsDelta))} за ${lastSnap.deltaDays > 1 ? days(lastSnap.deltaDays) : 'добу'}` : null,
-               l.tickets_detail?.sum ? `${fmtNum(Math.round(l.tickets_detail.sum))} грн` : null,
+               l.tickets_detail?.sum ? salesSum(l.tickets_detail.sum) : null,
                l.tickets_detail?.by === 'moved' ? `у звіті дата ${fmtDate(l.tickets_detail.report_date, true)}` : null,
                ].filter(Boolean).join(' · ')}
           title={[
             ...(l.tickets_detail?.sessions ?? []).map(x => `${x.session}: продано ${fmtNum(x.sold)}, у реалізації ${fmtNum(x.reserved)}, разом ${fmtNum(x.qty)}`),
             'Рахуються лише фактично продані квитки; «у реалізації» ще не продані.',
             'Реклама на квиток — витрати на рекламу / усі продані квитки події (з будь-якого каналу); це не ціна покупки, атрибутованої Meta (вона — у «Конверсії»).',
-            tix.perTicket && tix.event ? `Реклама на квиток: витрати ${tix.event.launches > 1 ? `усіх ${tix.event.launches} запусків події` : 'запуску'} ${fmtUsdCents(tix.event.spent)} / ${fmtNum(tix.event.sold)} продано` : null,
+            tix.perTicket && tix.event ? `Реклама на квиток: витрати ${tix.event.launches > 1 ? `усіх ${tix.event.launches} запусків події` : 'запуску'} ${fmtMoneyCents(tix.event.spent)} / ${fmtNum(tix.event.sold)} продано` : null,
           ].filter(Boolean).join('\n')}
         />
         <Kpi label="Покази" {...mt(impressions)} sub={s?.reach ? `охоплення ${fmtNum(s.reach)}` : zeroNote(impressions, 'показів') ?? partialNote} />
         <Kpi label="CTR по посиланню"
           {...(clicks != null && impressions ? { value: `${fmtNum((clicks / impressions) * 100, 2)}%`, muted: false } : impressions === 0 ? { value: '—', muted: true } : mt(null))}
-          sub={impressions && s?.spend ? `CPM ${fmtUsdCents((s.spend / impressions) * 1000)}` : impressions === 0 ? 'показів не було' : partialNote} />
+          sub={impressions && s?.spend ? `CPM ${fmtMoneyCents((s.spend / impressions) * 1000)}` : impressions === 0 ? 'показів не було' : partialNote} />
       </section>
 
       <section className="card lc-section">
@@ -267,7 +271,7 @@ export default function LaunchCard({ launch, allLaunches, loading, reports, canE
         <ColumnChart
           data={chart}
           height={240}
-          format={n => fmtUsd(n)}
+          format={n => fmtMoney(n)}
           ariaLabel="Витрати Meta і продані квитки по днях"
           emptyText={card.syncing || !card.loaded ? 'Завантаження…' : 'Показів ще не було'}
           secondary={ticketsSeries}
@@ -294,7 +298,7 @@ export default function LaunchCard({ launch, allLaunches, loading, reports, canE
                     {rows.map(d => (
                       <tr key={d.day} className={d.spend || d.tickets != null ? '' : 'muted'}>
                         <td className="nowrap">{weekday(d.day)}, {fmtDate(d.day)}</td>
-                        <td className="num">{fmtUsdCents(d.spend)}</td>
+                        <td className="num">{fmtMoneyCents(d.spend)}</td>
                         <td className="num">{fmtNum(d.impressions)}</td>
                         <td className="num">{fmtNum(d.reach)}</td>
                         <td className="num">{fmtNum(d.link_clicks)}</td>
@@ -309,7 +313,7 @@ export default function LaunchCard({ launch, allLaunches, loading, reports, canE
                   <tfoot>
                     <tr>
                       <th>Разом</th>
-                      <th className="num">{fmtUsdCents(rows.reduce((a, d) => a + d.spend, 0))}</th>
+                      <th className="num">{fmtMoneyCents(rows.reduce((a, d) => a + d.spend, 0))}</th>
                       <th className="num">{fmtNum(rows.reduce((a, d) => a + d.impressions, 0))}</th>
                       <th className="num">{fmtNum(s?.reach)}</th>
                       <th className="num">{fmtNum(rows.reduce((a, d) => a + d.link_clicks, 0))}</th>
@@ -350,7 +354,7 @@ export default function LaunchCard({ launch, allLaunches, loading, reports, canE
               <thead>
                 <tr>
                   <th>Подія</th><th>Захід</th><th>Організатор</th>
-                  <th className="num">Продано, шт</th><th className="num">У реалізації, шт</th><th className="num">Разом, шт</th><th className="num">Сума, грн</th>
+                  <th className="num">Продано, шт</th><th className="num">У реалізації, шт</th><th className="num">Разом, шт</th><th className="num">Сума, {withSymbol('', salesCur).trim()}</th>
                 </tr>
               </thead>
               <tbody>
@@ -390,7 +394,7 @@ export default function LaunchCard({ launch, allLaunches, loading, reports, canE
                   <dt>Продано</dt><dd>{fmtNum(x.sold)}</dd>
                   <dt>У реалізації</dt><dd>{fmtNum(x.reserved)}</dd>
                   <dt>Разом, шт</dt><dd><b>{fmtNum(x.qty)}</b></dd>
-                  <dt>Сума</dt><dd>{fmtNum(Math.round(x.sum))} грн</dd>
+                  <dt>Сума</dt><dd>{salesSum(x.sum)}</dd>
                 </dl>
               </li>
             ))}
@@ -415,10 +419,10 @@ export default function LaunchCard({ launch, allLaunches, loading, reports, canE
             <Field k="Час події" v={l.event_time ? `${l.event_time} · ${eventTimeSource(l.event_time_source)}` : null} />
             <Field k="Тип РК" v={l.campaign_type} />
             <Field k="Статус" v={l.status} />
-            <Field k="Добовий бюджет" v={l.daily_budget != null ? fmtUsd(l.daily_budget) : null} />
-            <Field k="Загальний бюджет" v={l.total_budget != null ? fmtUsd(l.total_budget) : null} />
+            <Field k="Добовий бюджет" v={l.daily_budget != null ? fmtMoney(l.daily_budget) : null} />
+            <Field k="Загальний бюджет" v={l.total_budget != null ? fmtMoney(l.total_budget) : null} />
             <Field k="Уточнення бюджету" v={l.budget_note} />
-            <Field k="Витрачено (таблиця)" v={l.spent_usd != null ? fmtUsdCents(l.spent_usd) : null} />
+            <Field k="Витрачено (таблиця)" v={l.spent_usd != null ? fmtMoneyCents(l.spent_usd) : null} />
             <Field k="ID групи" v={l.adset_id} mono />
             <Field k="Група в Meta" v={s?.adset_name} />
             <Field k="Старт групи в Meta" v={s?.adset_start ? fmtDateTime(s.adset_start) : null} />

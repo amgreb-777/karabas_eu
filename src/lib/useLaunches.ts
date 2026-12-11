@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { supabase } from '../supabase'
 import type { Launch, LaunchDraft } from '../types'
+import { displayCurrency, toDisplay, useMoneyVersion } from './money'
 
 const PAGE = 1000
 
@@ -78,5 +79,13 @@ export function useLaunches(enabled: boolean) {
     setRows(prev => prev.filter(r => r.id !== id))
   }, [])
 
-  return { rows, loading, error, reload: load, update, create, remove }
+  // Суми — у вибраній валюті показу (перераховуються при перемиканні валюти й завантаженні курсів)
+  const money = useMoneyVersion()
+  const shown = useMemo(() => {
+    void money
+    const disp = displayCurrency()
+    return rows.map(r => toDisplay(r, disp))
+  }, [rows, money])
+
+  return { rows: shown, loading, error, reload: load, update, create, remove }
 }

@@ -51,7 +51,7 @@ export function metaSource(l: Launch, s: LaunchStats | null, syncing: boolean, e
   if (s.link_clicks == null || s.purchases == null || s.impressions == null) {
     return { ...base, state: 'partial', text: `на ${at}`, detail: 'Meta не повернула частину показників (кліки, покупки чи покази).' }
   }
-  const newerSpend = !!l.spent_synced_at && l.spent_synced_at > s.synced_at && l.spent_usd != null && Math.abs(l.spent_usd - (s.spend ?? 0)) > 0.5
+  const newerSpend = !!l.spent_synced_at && l.spent_synced_at > s.synced_at && l.spent_usd != null && Math.abs(l.spent_usd - (s.spend ?? 0)) > Math.max(0.5, Math.abs(s.spend ?? 0) * 0.005) // допуск на різницю курсів при перерахунку валюти
   if (newerSpend) {
     return { state: 'partial', newerSpend, text: `на ${at}`,
       detail: `Кліки, покупки й покази — на ${at}, а витрати вже оновились на ${fmtDateTime(l.spent_synced_at!)}. Натисніть «Оновити з Meta», щоб вирівняти.` }

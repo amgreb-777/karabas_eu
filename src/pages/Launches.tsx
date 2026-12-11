@@ -5,7 +5,8 @@ import { metaShort, showEnd } from '../lib/metaStatus'
 import { urlKey } from '../lib/urlSearch'
 import { parseTerms, termMatches } from '../lib/search'
 import { eventPerTicket, reservedOf, salesByEvent, soldOf, ticketTotals } from '../lib/tickets'
-import { adsManagerUrl, daysUntil, download, eventTimeSource, fmtDate, fmtDateTime, fmtNum, fmtUsd, fmtUsdCents, launchNo, monthKey, monthLabel, needsReport, TEATR_SOURCE, toCsv, todayISO } from '../lib/format'
+import { curLabel, nativeLaunch } from '../lib/money'
+import { adsManagerUrl, daysUntil, download, eventTimeSource, fmtDate, fmtDateTime, fmtNum, fmtMoney, fmtMoneyCents, launchNo, monthKey, monthLabel, needsReport, TEATR_SOURCE, toCsv, todayISO } from '../lib/format'
 import { Icon } from '../components/Icon'
 import LaunchEditor from '../components/LaunchEditor'
 import ReportButton from '../components/ReportButton'
@@ -353,7 +354,7 @@ export default function Launches({ rows: allRows, loading, canEdit, update, crea
       t?.sum ? `Сума: ${fmtNum(Math.round(t.sum))} грн` : null,
       t?.by === 'moved' ? `Увага: у звіті продажів дата події ${fmtDate(t.report_date)}` : null,
       r.tickets_synced_at ? `Звіт продажів Karabas на ${fmtDateTime(r.tickets_synced_at)}` : null,
-      perTicket ? `Реклама на 1 проданий квиток: ≈ ${fmtUsdCents(perTicket)}${event && event.launches > 1 ? ` (витрати всіх ${event.launches} запусків події ${fmtUsdCents(event.spent)} / ${fmtNum(event.sold)} продано)` : ''}` : null,
+      perTicket ? `Реклама на 1 проданий квиток: ≈ ${fmtMoneyCents(perTicket)}${event && event.launches > 1 ? ` (витрати всіх ${event.launches} запусків події ${fmtMoneyCents(event.spent)} / ${fmtNum(event.sold)} продано)` : ''}` : null,
     ].filter(Boolean).join('\n')
     return (
       <span className="cell-bar tickets" title={tip}>
@@ -371,15 +372,15 @@ export default function Launches({ rows: allRows, loading, canEdit, update, crea
   const spentCell = (r: Launch) => {
     if (r.spent_usd == null) return <span className="muted">—</span>
     const b = budgetOf(r)
-    if (!b) return <span title="Бюджет не вказано — частку не порахувати">{fmtUsd(r.spent_usd)}</span>
+    if (!b) return <span title="Бюджет не вказано — частку не порахувати">{fmtMoney(r.spent_usd)}</span>
     const ratio = r.spent_usd / b.amount
     const pct = Math.round(ratio * 100)
-    const tip = `Витрачено ${fmtUsd(r.spent_usd)} з ${fmtUsd(b.amount)} (${pct}%)` +
-      (b.derived ? `\nБюджет оцінено: ${fmtUsd(r.daily_budget)}/добу × ${b.days} дн показів` : '\nВід загального бюджету') +
+    const tip = `Витрачено ${fmtMoney(r.spent_usd)} з ${fmtMoney(b.amount)} (${pct}%)` +
+      (b.derived ? `\nБюджет оцінено: ${fmtMoney(r.daily_budget)}/добу × ${b.days} дн показів` : '\nВід загального бюджету') +
       (ratio > 1.02 ? '\nПеревитрата бюджету' : '')
     return (
       <span className="cell-bar" title={tip}>
-        <span>{fmtUsd(r.spent_usd)}</span>
+        <span>{fmtMoney(r.spent_usd)}</span>
         <InfoBar ratio={ratio} tone={ratio > 1.02 ? 'over' : undefined} label={`${pct}% бюджету`} />
       </span>
     )
@@ -641,9 +642,9 @@ export default function Launches({ rows: allRows, loading, canEdit, update, crea
           <span className="st-label">У показі</span>
           <b className="st-value">{fmtNum(sums.active)}</b>
         </div>
-        <div className="stat-tile" title={`Фактичні витрати з Meta.\nСмужка — запуски з відомим бюджетом: витрачено ${fmtUsd(Math.round(sums.budgetSpent))} з ${fmtUsd(Math.round(sums.budget))} (загальний бюджет або добовий × дні показів).\nСума загальних бюджетів: ${fmtUsd(sums.total)}`}>
+        <div className="stat-tile" title={`Фактичні витрати з Meta.\nСмужка — запуски з відомим бюджетом: витрачено ${fmtMoney(Math.round(sums.budgetSpent))} з ${fmtMoney(Math.round(sums.budget))} (загальний бюджет або добовий × дні показів).\nСума загальних бюджетів: ${fmtMoney(sums.total)}`}>
           <span className="st-label">Витрачено</span>
-          <b className="st-value">{fmtUsd(Math.round(sums.spent))}</b>
+          <b className="st-value">{fmtMoney(Math.round(sums.spent))}</b>
           <InfoBar ratio={sums.budget ? sums.budgetSpent / sums.budget : 0} tone={sums.budget && sums.budgetSpent > sums.budget * 1.02 ? 'over' : undefined} label="Частка використаного бюджету" />
           <span className="st-note">{sums.budget ? `${Math.round((sums.budgetSpent / sums.budget) * 100)}% запланованого бюджету` : 'бюджети не вказані'}</span>
         </div>
@@ -658,7 +659,7 @@ export default function Launches({ rows: allRows, loading, canEdit, update, crea
           <b className="st-value">{fmtNum(sums.tix.sold)}</b>
           <InfoBar ratio={filtered.length ? sums.tix.launches / filtered.length : 0} tone="good" label={`Дані продажів є для ${sums.tix.launches} з ${filtered.length} запусків`} />
           <span className="st-note">
-            {sums.tix.perTicket ? `≈ ${fmtUsdCents(sums.tix.perTicket)} реклами на проданий квиток` : `продажі по ${fmtNum(sums.tix.launches)} з ${fmtNum(filtered.length)}`}
+            {sums.tix.perTicket ? `≈ ${fmtMoneyCents(sums.tix.perTicket)} реклами на проданий квиток` : `продажі по ${fmtNum(sums.tix.launches)} з ${fmtNum(filtered.length)}`}
           </span>
         </div>
       </div>
@@ -692,9 +693,9 @@ export default function Launches({ rows: allRows, loading, canEdit, update, crea
               <Th k="meta_status" className="c-meta" tip="Стан групи оголошень у кабінеті Meta (навчання, активна, вимкнена…)">Meta</Th>
               <Th k="first_impression_date" className="th-wrap" tip="Перший день, коли реклама реально показувалась">Перший показ</Th>
               <Th k="show_end" className="th-wrap" tip={"Останній день показів; для активних груп — планове завершення з Meta («план»).\nСмужка — скільки минуло з періоду показів"}>Кінець показів</Th>
-              <Th k="daily_budget" className="num" tip="Добовий бюджет групи, $">Добовий</Th>
-              <Th k="total_budget" className="num" tip="Загальний бюджет на весь період, $">Загальний</Th>
-              <Th k="spent_usd" className="num" tip={"Фактичні витрати з Meta, $.\nСмужка — частка використаного бюджету (загального або добовий × дні показів); жовта — перевитрата"}>Витрати META</Th>
+              <Th k="daily_budget" className="num" tip={`Добовий бюджет групи, ${curLabel()}`}>Добовий</Th>
+              <Th k="total_budget" className="num" tip={`Загальний бюджет на весь період, ${curLabel()}`}>Загальний</Th>
+              <Th k="spent_usd" className="num" tip={`Фактичні витрати з Meta, ${curLabel()}.\nСмужка — частка використаного бюджету (загального або добовий × дні показів); жовта — перевитрата`}>Витрати META</Th>
               <Th k="tickets_sold" className="num th-wrap" tip={"Продано квитків на подію за звітами Karabas — лише фактично продані.\n«+N» — ще у реалізації (не продані), у вартість квитка не входять.\nСмужка — порівняно з топ-10% продажів серед показаних рядків (повна смужка)"}>Квитків продано</Th>
               <th className="c-check">Запуск</th>
               <th className="c-check">Звіт</th>
@@ -734,8 +735,8 @@ export default function Launches({ rows: allRows, loading, canEdit, update, crea
                   <td className="c-meta">{metaCell(r)}</td>
                   <td className="nowrap">{fmtDate(r.first_impression_date, true)}</td>
                   <td className="nowrap">{endCell(r, true, true)}</td>
-                  <td className="num">{r.daily_budget != null ? fmtUsd(r.daily_budget) : r.budget_note ? <span className="muted" title={r.budget_note}>…</span> : '—'}</td>
-                  <td className="num">{fmtUsd(r.total_budget)}</td>
+                  <td className="num">{r.daily_budget != null ? fmtMoney(r.daily_budget) : r.budget_note ? <span className="muted" title={r.budget_note}>…</span> : '—'}</td>
+                  <td className="num">{fmtMoney(r.total_budget)}</td>
                   <td className="num">{spentCell(r)}</td>
                   <td className="num">{ticketsCell(r)}</td>
                   <td className="c-check" onClick={e => e.stopPropagation()}>
@@ -785,9 +786,9 @@ export default function Launches({ rows: allRows, loading, canEdit, update, crea
               )}
               <div className="lcard-bottom">
                 <span className="money">
-                  {r.daily_budget != null && <>{fmtUsd(r.daily_budget)}<small>/д</small></>}
-                  {r.total_budget != null && <> {fmtUsd(r.total_budget)}<small> заг.</small></>}
-                  {r.spent_usd != null && <> · {fmtUsd(r.spent_usd)}<small> витр.</small></>}
+                  {r.daily_budget != null && <>{fmtMoney(r.daily_budget)}<small>/д</small></>}
+                  {r.total_budget != null && <> {fmtMoney(r.total_budget)}<small> заг.</small></>}
+                  {r.spent_usd != null && <> · {fmtMoney(r.spent_usd)}<small> витр.</small></>}
                   {r.tickets_sold != null && <> · {fmtNum(soldOf(r))}<small> квит.</small></>}
                 </span>
                 <span className="checks" onClick={e => e.stopPropagation()}>
@@ -847,7 +848,7 @@ export default function Launches({ rows: allRows, loading, canEdit, update, crea
             setEditing(null)
           }}
           onDuplicate={editing === 'new' ? undefined : () => {
-            const { id: _i, row_no: _r, year: _y, created_at: _c, updated_at: _u, adset_id: _a, ads_manager_url: _am, spent_usd: _s, spent_synced_at: _ss, first_impression_date: _f, last_impression_date: _l, adset_end: _ae, tickets_sold: _ts, tickets_detail: _td, tickets_synced_at: _tsa, event_time: _et, event_time_source: _ets, meta_status: _m, meta_comment: _mc, meta_ad_link: _ml, ...rest } = editing
+            const { id: _i, row_no: _r, year: _y, created_at: _c, updated_at: _u, adset_id: _a, ads_manager_url: _am, spent_usd: _s, spent_synced_at: _ss, first_impression_date: _f, last_impression_date: _l, adset_end: _ae, tickets_sold: _ts, tickets_detail: _td, tickets_synced_at: _tsa, event_time: _et, event_time_source: _ets, meta_status: _m, meta_comment: _mc, meta_ad_link: _ml, native: _n, ...rest } = nativeLaunch(editing)
             setNewSeed({ ...rest, is_launched: false, is_reported: false, status: 'в показе', task_date: todayISO(), source: 'app' })
             setEditing('new')
           }}

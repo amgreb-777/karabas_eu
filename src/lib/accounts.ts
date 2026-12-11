@@ -28,6 +28,12 @@ export function reloadAdAccounts(): Promise<AdAccount[]> {
   return pending
 }
 
+/** Підписка на зміни списку кабінетів (повертає відписку). */
+export function onAdAccounts(f: (a: AdAccount[]) => void): () => void {
+  listeners.add(f)
+  return () => { listeners.delete(f) }
+}
+
 /** Кабінети, вже завантажені в пам'ять (null — ще не завантажені). */
 export function adAccountsNow(): AdAccount[] | null {
   return cache
@@ -62,7 +68,13 @@ function legacyAccount(adsetId: string): string | null {
  *  (лише коли такий кабінет є в налаштуваннях) або єдиний активний кабінет. */
 export function accountFor(adsetId: string, accountId?: string | null): AdAccount | null {
   const list = cache ?? []
-  if (accountId) return list.find(a => a.id === accountId) ?? { id: accountId, name: null, currency: 'USD', business_id: null, position: 0, active: true, note: null }
+  if (accountId) {
+    const known = list.find(a => a.id === accountId)
+    if (known) return known
+    // Кабінету немає в «Налаштуваннях» — валюту беремо основну (першого активного кабінету)
+    const currency = (list.find(a => a.active) ?? list[0])?.currency ?? 'USD'
+    return { id: accountId, name: null, currency, business_id: null, position: 0, active: true, note: null }
+  }
   const legacy = legacyAccount(adsetId)
   const byRule = legacy ? list.find(a => a.id === legacy) : undefined
   if (byRule) return byRule

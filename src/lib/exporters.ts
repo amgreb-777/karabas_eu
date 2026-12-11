@@ -4,7 +4,8 @@
  * Стиль — мінімалістичний, у фірмових кольорах Карабаса: білий, графітовий, коралово-червоний акцент.
  */
 import type { Launch } from '../types'
-import { adsManagerUrl, campaignName, fmtDate, fmtDateTime, fmtNum, fmtUsd, launchNo, TEATR_SOURCE, todayISO } from './format'
+import { adsManagerUrl, campaignName, fmtDate, fmtDateTime, fmtNum, fmtMoney, launchNo, TEATR_SOURCE, todayISO } from './format'
+import { xlMoneyFmt } from './money'
 import { metaShort, showEnd } from './metaStatus'
 import { budgetOf } from '../components/InfoBar'
 import { eventPerTicket, reservedOf, salesByEvent, soldOf, ticketTotals, type EventSales, type TicketTotals } from './tickets'
@@ -133,11 +134,11 @@ export async function exportXlsx(rows: Launch[], meta: ExportMeta, file: string)
   const kpis: [string, string | number, string?][] = [
     ['Запусків', t.count, '#,##0'],
     ['У показі', t.active, '#,##0'],
-    ['Бюджет', Math.round(t.budget), '"$"#,##0'],
-    ['Витрати META', Math.round(t.spent), '"$"#,##0'],
+    ['Бюджет', Math.round(t.budget), xlMoneyFmt('#,##0')],
+    ['Витрати META', Math.round(t.spent), xlMoneyFmt('#,##0')],
     ['Використано бюджету', t.budget ? t.spent / t.budget : '—', '0%'],
     ['Квитків продано', t.tix.sold, '#,##0'],
-    ['Реклама на квиток', t.tix.perTicket ?? '—', '"$"#,##0.00'],
+    ['Реклама на квиток', t.tix.perTicket ?? '—', xlMoneyFmt('#,##0.00')],
   ]
   const kpiCols = [1, 3, 5, 8, 11, 14, 17]
   kpis.forEach(([label, value, fmt], i) => {
@@ -184,7 +185,7 @@ export async function exportXlsx(rows: Launch[], meta: ExportMeta, file: string)
         cell.value = v === undefined || v === '' ? null : (v as string | number | Date | null)
         cell.font = font({ color: past ? BRAND.muted : BRAND.text, bold: j === 1 && !past })
       }
-      if (c.kind === 'usd') cell.numFmt = '"$"#,##0.00'
+      if (c.kind === 'usd') cell.numFmt = xlMoneyFmt('#,##0.00')
       if (c.kind === 'int') cell.numFmt = '#,##0'
       if (c.kind === 'date') cell.numFmt = 'dd.mm.yyyy'
       cell.alignment = {
@@ -217,7 +218,7 @@ export async function exportXlsx(rows: Launch[], meta: ExportMeta, file: string)
   tr.getCell(idx('У реалізації')).value = t.tix.reserved
   tr.getCell(idx('Разом у звіті')).value = t.tix.total
   tr.getCell(idx('Реклама на проданий квиток')).value = t.tix.perTicket
-  tr.getCell(idx('Реклама на проданий квиток')).numFmt = '"$"#,##0.00'
+  tr.getCell(idx('Реклама на проданий квиток')).numFmt = xlMoneyFmt('#,##0.00')
   for (const h of ['Квитків продано', 'У реалізації', 'Разом у звіті']) tr.getCell(idx(h)).numFmt = '#,##0'
   tr.getCell(idx('Квитків продано')).note = 'Фактично продані квитки (без «у реалізації»). Кожна подія рахується один раз, навіть якщо на неї кілька запусків. Підсумок не змінюється від автофільтра Excel.'
   tr.getCell(idx('Реклама на проданий квиток')).note = 'Витрати всіх запусків подій з продажами / продані квитки (кожна подія один раз).'
@@ -227,8 +228,8 @@ export async function exportXlsx(rows: Launch[], meta: ExportMeta, file: string)
     cell.border = { top: { style: 'medium', color: { argb: ARGB(BRAND.ink) } } }
     cell.alignment = { vertical: 'middle', horizontal: c >= idx('Добовий бюджет') && c <= idx('Реклама на проданий квиток') ? 'right' : 'left' }
   }
-  tr.getCell(idx('Загальний бюджет')).numFmt = '"$"#,##0.00'
-  tr.getCell(idx('Витрати META')).numFmt = '"$"#,##0.00'
+  tr.getCell(idx('Загальний бюджет')).numFmt = xlMoneyFmt('#,##0.00')
+  tr.getCell(idx('Витрати META')).numFmt = xlMoneyFmt('#,##0.00')
   tr.getCell(idx('Квитків продано')).numFmt = '#,##0'
 
   ws.autoFilter = { from: { row: HEAD, column: 1 }, to: { row: HEAD + Math.max(rows.length, 1), column: last } }
@@ -266,9 +267,9 @@ export async function exportXlsx(rows: Launch[], meta: ExportMeta, file: string)
       cell.font = font({ bold: j === 0 })
       cell.border = { bottom: hair }
       cell.alignment = { horizontal: j ? 'right' : 'left' }
-      if (j === 3 || j === 4) cell.numFmt = '"$"#,##0'
+      if (j === 3 || j === 4) cell.numFmt = xlMoneyFmt('#,##0')
       if (j === 1 || j === 2 || j === 5) cell.numFmt = '#,##0'
-      if (j === 6) cell.numFmt = '"$"#,##0.00'
+      if (j === 6) cell.numFmt = xlMoneyFmt('#,##0.00')
     })
   })
 
@@ -288,9 +289,21 @@ export async function loadPdfMake(): Promise<PM> {
   return pdfMake
 }
 /** Завантажує готовий опис документа pdfmake у файл. */
+/** У шрифті Roboto немає знака гривні ₴ — у PDF пишемо «грн». */
+function noHryvniaSign<T>(v: T): T {
+  if (typeof v === 'string') return v.replace(/\s?₴/g, ' грн') as T
+  if (Array.isArray(v)) return v.map(noHryvniaSign) as T
+  if (v && typeof v === 'object') {
+    const out: Record<string, unknown> = {}
+    for (const [k, x] of Object.entries(v)) out[k] = noHryvniaSign(x)
+    return out as T
+  }
+  return v
+}
+
 export async function downloadPdf(doc: unknown, file: string) {
   const pdfMake = await loadPdfMake()
-  await pdfMake.createPdf(doc as Parameters<PM['createPdf']>[0]).download(file)
+  await pdfMake.createPdf(noHryvniaSign(doc) as Parameters<PM['createPdf']>[0]).download(file)
 }
 
 export async function exportPdf(rows: Launch[], meta: ExportMeta, file: string) {
@@ -339,11 +352,11 @@ export async function exportPdf(rows: Launch[], meta: ExportMeta, file: string) 
       cell({ text: r.campaign_type ?? '—', fontSize: 7.5 }),
       cell({ text: [{ text: '● ', color: active ? BRAND.good : BRAND.hair }, statusLabel(r.status) || '—'], fontSize: 7.5 }),
       cell({ stack: [
-        { text: r.total_budget ? fmtUsd(r.total_budget) : r.daily_budget ? `${fmtUsd(r.daily_budget)}/д` : '—', fontSize: 8 },
-        b?.derived ? { text: `≈ ${fmtUsd(Math.round(b.amount))}`, fontSize: 6.5, color: BRAND.muted } : null,
+        { text: r.total_budget ? fmtMoney(r.total_budget) : r.daily_budget ? `${fmtMoney(r.daily_budget)}/д` : '—', fontSize: 8 },
+        b?.derived ? { text: `≈ ${fmtMoney(Math.round(b.amount))}`, fontSize: 6.5, color: BRAND.muted } : null,
       ].filter(Boolean), alignment: 'right' }),
       cell({ stack: [
-        { text: r.spent_usd != null ? fmtUsd(r.spent_usd) : '—', fontSize: 8 },
+        { text: r.spent_usd != null ? fmtMoney(r.spent_usd) : '—', fontSize: 8 },
         pct != null ? { text: `${pct}% бюджету`, fontSize: 6.5, color: pct > 102 ? BRAND.accent : BRAND.muted } : null,
       ].filter(Boolean), alignment: 'right' }),
       cell({ stack: [
@@ -355,8 +368,8 @@ export async function exportPdf(rows: Launch[], meta: ExportMeta, file: string) 
   body.push([
     { text: '' },
     { text: `Разом · ${fmtNum(t.count)} запусків`, bold: true, fontSize: 8.5, color: BRAND.ink, colSpan: 5 }, {}, {}, {}, {},
-    { text: fmtUsd(Math.round(t.budget)), bold: true, fontSize: 8.5, alignment: 'right', color: BRAND.ink },
-    { text: fmtUsd(Math.round(t.spent)), bold: true, fontSize: 8.5, alignment: 'right', color: BRAND.ink },
+    { text: fmtMoney(Math.round(t.budget)), bold: true, fontSize: 8.5, alignment: 'right', color: BRAND.ink },
+    { text: fmtMoney(Math.round(t.spent)), bold: true, fontSize: 8.5, alignment: 'right', color: BRAND.ink },
     { text: fmtNum(t.tix.sold), bold: true, fontSize: 8.5, alignment: 'right', color: BRAND.ink },
   ])
 
@@ -417,9 +430,9 @@ export async function exportPdf(rows: Launch[], meta: ExportMeta, file: string) 
           body: [[
             kpi('Запусків', fmtNum(t.count)),
             kpi('У показі', fmtNum(t.active)),
-            kpi('Витрати META', fmtUsd(Math.round(t.spent)), usedPct != null ? `${usedPct}% з ${fmtUsd(Math.round(t.budget))} бюджету` : undefined),
+            kpi('Витрати META', fmtMoney(Math.round(t.spent)), usedPct != null ? `${usedPct}% з ${fmtMoney(Math.round(t.budget))} бюджету` : undefined),
             kpi('Квитків продано', fmtNum(t.tix.sold), t.tix.events ? `по ${fmtNum(t.tix.events)} подіях${t.tix.reserved ? ` · ще ${fmtNum(t.tix.reserved)} у реалізації` : ''}` : undefined),
-            kpi('Реклама на квиток', t.tix.perTicket ? fmtUsd(Math.round(t.tix.perTicket * 100) / 100) : '—', 'на проданий квиток, кожна подія один раз'),
+            kpi('Реклама на квиток', t.tix.perTicket ? fmtMoney(Math.round(t.tix.perTicket * 100) / 100) : '—', 'на проданий квиток, кожна подія один раз'),
           ]],
         },
         layout: {
@@ -453,5 +466,5 @@ export async function exportPdf(rows: Launch[], meta: ExportMeta, file: string) 
     ].filter(Boolean),
   }
 
-  await pdfMake.createPdf(doc as unknown as Parameters<PM['createPdf']>[0]).download(file)
+  await pdfMake.createPdf(noHryvniaSign(doc) as unknown as Parameters<PM['createPdf']>[0]).download(file)
 }

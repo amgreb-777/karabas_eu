@@ -36,7 +36,7 @@ export interface EventSales {
   reserved: number
   /** «Разом, шт» у звіті */
   total: number
-  /** Витрати всіх запусків події, $ */
+  /** Витрати всіх запусків події (у валюті показу) */
   spent: number
 }
 
@@ -68,7 +68,7 @@ export interface TicketTotals {
   total: number
   /** Витрати запусків подій, де продано хоч один квиток — база для «реклама на квиток» */
   ticketSpent: number
-  /** Реклама на 1 проданий квиток, $ */
+  /** Реклама на 1 проданий квиток (у валюті показу) */
   perTicket: number | null
 }
 
