@@ -30,7 +30,7 @@ export interface MonthlyReport {
   period: string
   periodName: string
   yearMode: boolean
-  /** «Обидва кабінети» / «Кабінет 1 · Karabas» … */
+  /** «усі разом» / «Кабінет 1 · Karabas» … */
   scope: string
   /** назви кабінетів для колонок з розбивкою; порожньо — без розбивки */
   accounts: string[]

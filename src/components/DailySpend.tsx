@@ -150,7 +150,7 @@ export function PeriodPicker({ period, onChange }: { period: string; onChange: (
   )
 }
 
-/** Витрати Meta з обох кабінетів по днях місяця або по місяцях року, з порівнянням з іншим періодом.
+/** Витрати Meta з кабінетів по днях місяця або по місяцях року, з порівнянням з іншим періодом.
  *  Період керується ззовні (сторінка показує той самий вибір і вгорі). */
 export default function DailySpend({ period, onPeriodChange }: { period: string; onPeriodChange: (period: string) => void }) {
   const today = kyivDay()

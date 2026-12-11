@@ -82,7 +82,7 @@ function AccountsSection() {
     const position = Math.max(0, ...(accounts ?? []).map(a => a.position)) + 1
     const { error } = await supabase.from('ad_accounts').insert({
       id: checked.id, name: checked.name || null, currency: checked.currency ?? 'USD', business_id: checked.business_id, position, active: true,
-      note: checked.business_name ? `Бізнес: ${checked.business_name}` : null,
+      note: checked.business_name ? `Власник у Meta: ${checked.business_name}` : null,
     })
     if (error) throw new Error(error.code === '23505' ? 'Цей кабінет уже додано' : error.message)
     await reloadAdAccounts()
@@ -99,8 +99,9 @@ function AccountsSection() {
     const res = await callFn<{ account: CheckedAccount }>('account-spend', { check: a.id })
     const c = res.account
     const { error } = await supabase.from('ad_accounts').update({
-      name: c.name || a.name, currency: c.currency ?? a.currency, business_id: c.business_id ?? a.business_id,
-      note: c.business_name ? `Бізнес: ${c.business_name}` : a.note, updated_at: new Date().toISOString(),
+      // Збережений бізнес не чіпаємо: посилання в Ads Manager можуть іти через бізнес-партнера, а не власника кабінету
+      name: c.name || a.name, currency: c.currency ?? a.currency, business_id: a.business_id ?? c.business_id,
+      note: c.business_name ? `Власник у Meta: ${c.business_name}` : a.note, updated_at: new Date().toISOString(),
     }).eq('id', a.id)
     if (error) throw new Error(error.message)
     await reloadAdAccounts()
