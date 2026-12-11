@@ -2,6 +2,7 @@ import type { Launch } from '../types'
 import { kyivDate } from './metaStatus'
 import { reservedOf, soldOf } from './tickets'
 import { accountFor } from './accounts'
+import { PAY_LABEL, payAmount, payState, type PaymentsConfig } from './payments'
 
 export const MONTHS_SHORT = ['січ', 'лют', 'бер', 'квіт', 'трав', 'черв', 'лип', 'серп', 'вер', 'жовт', 'лист', 'груд']
 export const MONTHS_FULL = ['Січень', 'Лютий', 'Березень', 'Квітень', 'Травень', 'Червень', 'Липень', 'Серпень', 'Вересень', 'Жовтень', 'Листопад', 'Грудень']
@@ -82,7 +83,7 @@ export function adsManagerUrl(l: Pick<Launch, 'adset_id' | 'ads_manager_url' | '
   )
 }
 
-export function toCsv(rows: Launch[]): string {
+export function toCsv(rows: Launch[], pay?: PaymentsConfig): string {
   const cols: [string, (l: Launch) => unknown][] = [
     ['Рік', l => l.year],
     ['№', l => launchNo(l)],
@@ -119,6 +120,13 @@ export function toCsv(rows: Launch[]): string {
     ['У реалізації, шт', l => (l.tickets_sold != null ? reservedOf(l) : null)],
     ['Разом у звіті, шт', l => l.tickets_sold],
     ['Примітка Meta', l => l.meta_comment],
+    ...(pay ? [
+      ['Оплата', l => (payState(l) === 'none' ? null : PAY_LABEL[payState(l)])],
+      [`Сума оплати, ${pay.currency}`, l => (payState(l) === 'none' || payState(l) === 'free' ? null : payAmount(l, pay))],
+      ['Рахунок', l => l.pay_invoice],
+      ['Рахунок виставлено', l => fmtDate(l.pay_invoiced_at)],
+      ['Оплачено', l => fmtDate(l.pay_paid_at)],
+    ] as [string, (l: Launch) => unknown][] : []),
   ]
   const esc = (v: unknown) => {
     if (v === null || v === undefined || v === '—') return ''

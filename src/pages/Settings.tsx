@@ -3,6 +3,8 @@ import { FunctionsHttpError } from '@supabase/supabase-js'
 import { supabase } from '../supabase'
 import { Icon } from '../components/Icon'
 import { reloadAdAccounts, useAdAccounts, type AdAccount } from '../lib/accounts'
+import { savePayments, usePayments } from '../lib/payments'
+import { CURRENCY_NAME } from '../lib/money'
 
 type ReportLink = { id: number; url: string; label: string | null; active: boolean; created_at: string }
 type CheckedAccount = { id: string; name: string; currency: string | null; status: number | null; business_id: string | null; business_name: string | null }
@@ -51,6 +53,7 @@ export default function Settings() {
       </div>
       <AccountsSection />
       <ReportsSection />
+      <PaymentsSection />
     </div>
   )
 }
@@ -323,6 +326,61 @@ function ReportsSection() {
         )}
         <p className="muted small">Перевірка відкриває звіт на сервері, нічого не записуючи. Великий звіт може відкриватися до хвилини.</p>
       </form>
+      {err && <div className="notice err">{err}</div>}
+      {ok && <div className="notice ok">{ok}</div>}
+    </section>
+  )
+}
+
+const PAY_CURRENCIES = ['EUR', 'PLN', 'USD', 'UAH']
+
+function PaymentsSection() {
+  const cfg = usePayments()
+  const [rate, setRate] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState<string | null>(null)
+  const [ok, setOk] = useState<string | null>(null)
+  useEffect(() => { setRate(cfg.rate != null ? String(cfg.rate) : '') }, [cfg.rate])
+
+  async function save(p: Partial<typeof cfg>, msg?: string) {
+    setBusy(true)
+    setErr(null)
+    setOk(null)
+    try {
+      await savePayments({ ...cfg, ...p })
+      if (msg) setOk(msg)
+    } catch (e) { setErr((e as Error).message) } finally { setBusy(false) }
+  }
+  const saveRate = () => {
+    const t = rate.trim().replace(',', '.')
+    const v = t === '' ? null : Number(t)
+    if (v !== null && (!Number.isFinite(v) || v < 0)) { setErr('Ставка — невід’ємне число, напр. 30'); return }
+    if (v !== cfg.rate) save({ rate: v }, 'Ставку збережено. Вона діє для всіх запусків без власної ставки.')
+  }
+
+  return (
+    <section className="card set-section">
+      <div className="set-head">
+        <h3>Оплата за запуски</h3>
+        <p className="muted small">Облік оплати за кожен запуск: ставка, рахунок і дата оплати. Коли увімкнено, у «Запусках» з’являються колонка «Оплата», фільтр, підсумок «До оплати» і вікно рахунків.</p>
+      </div>
+      <div className="set-pay">
+        <label className="set-toggle">
+          <input type="checkbox" checked={cfg.enabled} disabled={busy} onChange={e => save({ enabled: e.target.checked }, e.target.checked ? 'Облік оплат увімкнено.' : 'Облік оплат вимкнено. Збережені дані оплат лишаються в базі.')} />
+          <span>Вести облік оплат</span>
+        </label>
+        <label className="set-field">
+          <span className="muted small">Ставка за запуск</span>
+          <span className="set-rate">
+            <input value={rate} inputMode="decimal" placeholder="напр. 30" disabled={busy} onChange={e => setRate(e.target.value)} onBlur={saveRate}
+              onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }} aria-label="Ставка за запуск" />
+            <select value={cfg.currency} disabled={busy} onChange={e => save({ currency: e.target.value }, 'Валюту оплат змінено. Суми не перераховуються — змініть ставку, якщо потрібно.')} aria-label="Валюта оплат">
+              {PAY_CURRENCIES.map(c => <option key={c} value={c}>{c} · {CURRENCY_NAME[c] ?? c}</option>)}
+            </select>
+          </span>
+        </label>
+      </div>
+      <p className="muted small">Ставку можна змінити для окремого запуску в його редакторі. Суми оплат завжди показуються у валюті оплат — перемикач валюти витрат на них не впливає.</p>
       {err && <div className="notice err">{err}</div>}
       {ok && <div className="notice ok">{ok}</div>}
     </section>

@@ -36,6 +36,8 @@ const PATHS = {
   settings: 'M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1M15 4v4M9 10v4M17 16v4',
   arrowUp: 'M18 15l-6-6-6 6',
   arrowDown: 'M6 9l6 6 6-6',
+  wallet: 'M3 7a2 2 0 0 1 2-2h13v4M3 7v11a2 2 0 0 0 2 2h15V9H5a2 2 0 0 1-2-2zM16 14.5h.01',
+  file: 'M14 3H6v18h12V7zM14 3v4h4M9 13h6M9 17h6',
 } as const
 
 export type IconName = keyof typeof PATHS

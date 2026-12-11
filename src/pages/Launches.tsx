@@ -17,6 +17,8 @@ import SyncReportDialog from '../components/SyncReport'
 import { cardHref, hasCard } from '../lib/launchCard'
 import { budgetOf, flight, InfoBar } from '../components/InfoBar'
 import ExportMenu, { type ExportFormat } from '../components/ExportMenu'
+import PaymentsDialog from '../components/Payments'
+import { fmtPay, PAY_LABEL, PAY_SHORT, payAmount, payState, paySums, usePayments, type PayState } from '../lib/payments'
 
 type SortKey = 'row_no' | 'event_date' | 'start_date' | 'city' | 'event_name' | 'campaign_type' | 'daily_budget' | 'total_budget' | 'spent_usd' | 'tickets_sold' | 'status'
   | 'meta_status' | 'first_impression_date' | 'show_end' | 'event_time'
@@ -46,6 +48,7 @@ interface Props {
   loading: boolean
   canEdit: boolean
   update: (id: number, p: LaunchDraft) => Promise<Launch>
+  updateMany: (ids: number[], p: LaunchDraft) => Promise<void>
   create: (d: LaunchDraft) => Promise<Launch>
   remove: (id: number) => Promise<void>
   reports: ReportsApi
@@ -84,7 +87,7 @@ function matchTime(r: Launch, f: string) {
   return ts.includes(f)
 }
 
-export default function Launches({ rows: allRows, loading, canEdit, update, create, remove, reports, reload, intent }: Props) {
+export default function Launches({ rows: allRows, loading, canEdit, update, updateMany, create, remove, reports, reload, intent }: Props) {
   const rows = useMemo(() => allRows.filter(r => r.year === LAUNCHES_YEAR), [allRows])
   const [syncing, setSyncing] = useState(false)
   const [spendReport, setSpendReport] = useState<SpendReport | null>(null)
@@ -117,6 +120,10 @@ export default function Launches({ rows: allRows, loading, canEdit, update, crea
   const [toast, setToast] = useState<string | null>(null)
   const [exporting, setExporting] = useState<ExportFormat | null>(null)
   const [showFilters, setShowFilters] = useState(false)
+  const payCfg = usePayments()
+  /** Фільтр оплати: due — не оплачено або рахунок виставлено */
+  const [payF, setPayF] = useState<'' | 'due' | PayState>('')
+  const [showPay, setShowPay] = useState(false)
 
   // Відкрити запуск, обраний на дашборді, щойно він є в даних
   const opened = useRef<LaunchesIntent | null>(null)
@@ -135,7 +142,7 @@ export default function Launches({ rows: allRows, loading, canEdit, update, crea
     } catch { /* ignore */ }
   }, [status, type, period, sort, pageSize, src])
 
-  useEffect(() => setPage(0), [q, status, type, city, month, startMonth, etime, hasRep, period, flag, sort, pageSize, src])
+  useEffect(() => setPage(0), [q, status, type, city, month, startMonth, etime, hasRep, period, flag, sort, pageSize, src, payF])
 
   useEffect(() => {
     if (!toast) return
@@ -162,6 +169,10 @@ export default function Launches({ rows: allRows, loading, canEdit, update, crea
       if (period === 'upcoming' && !(r.event_date && r.event_date >= today)) return false
       if (period === 'past' && !(r.event_date && r.event_date < today)) return false
       if (flag === 'not_launched' && r.is_launched) return false
+      if (payF && payCfg.enabled) {
+        const ps = payState(r)
+        if (payF === 'due' ? ps !== 'unpaid' && ps !== 'invoiced' : ps !== payF) return false
+      }
       if (flag === 'not_reported' && (r.is_reported || !r.is_launched || !needsReport(r))) return false
       if (terms.length) {
         const hay = [launchNo(r), r.event_name, r.city, r.campaign_type, r.adset_id, r.note, r.event_url, urlKey(r.event_url), r.brief].join(' ').toLowerCase()
@@ -171,7 +182,7 @@ export default function Launches({ rows: allRows, loading, canEdit, update, crea
       }
       return true
     }
-  }, [q, status, src, type, city, month, startMonth, etime, hasRep, reports.byLaunch, period, flag, today])
+  }, [q, status, src, type, city, month, startMonth, etime, hasRep, reports.byLaunch, period, flag, today, payF, payCfg.enabled])
   // Варіанти кожного фільтра — лише ті, що існують серед запусків, які проходять УСІ ІНШІ фільтри
   // («Майбутні» → у «Місяць запуску» лише місяці, коли запускали ще не минулі події). Поруч — кількість запусків.
   const facets = useMemo(() => {
@@ -253,8 +264,9 @@ export default function Launches({ rows: allRows, loading, canEdit, update, crea
         if (b) { a.budget += b.amount; a.budgetSpent += r.spent_usd ?? 0 }
         return a
       }, { budget: 0, budgetSpent: 0 }),
+      pay: paySums(filtered, payCfg),
     }),
-    [filtered],
+    [filtered, payCfg],
   )
 
   function toggleSort(key: SortKey) {
@@ -421,6 +433,27 @@ export default function Launches({ rows: allRows, loading, canEdit, update, crea
     )
   }
 
+  /** Оплата: статус + сума; підказка — рахунок і дати. */
+  const payCell = (r: Launch) => {
+    const st = payState(r)
+    if (st === 'none') return <span className="muted" title="Запуск ще не відбувся (немає позначки «Запуск», показів і витрат) — до оплати не рахується">—</span>
+    const a = payAmount(r, payCfg)
+    const tip = [
+      PAY_LABEL[st],
+      st !== 'free' ? `Сума: ${a ? fmtPay(a, payCfg) : 'ставку не задано'}${r.pay_rate != null ? ' (власна ставка)' : ''}` : null,
+      r.pay_invoice ? `Рахунок: ${r.pay_invoice}` : null,
+      r.pay_invoiced_at ? `Виставлено: ${fmtDate(r.pay_invoiced_at)}` : null,
+      r.pay_paid_at ? `Оплачено: ${fmtDate(r.pay_paid_at)}` : null,
+      !r.pay_status ? 'Статус «авто»: запуск відбувся, оплату ще не позначено' : null,
+    ].filter(Boolean).join('\n')
+    return (
+      <span className={'pay-st ' + st} title={tip}>
+        <span className="pay-pill">{PAY_SHORT[st]}{st === 'paid' && r.pay_paid_at ? ` ${fmtDate(r.pay_paid_at, true)}` : st === 'invoiced' && r.pay_invoiced_at ? ` ${fmtDate(r.pay_invoiced_at, true)}` : ''}</span>
+        {st !== 'free' && <small>{a ? fmtPay(a, payCfg) : 'без ставки'}</small>}
+      </span>
+    )
+  }
+
   const metaCell = (r: Launch) => {
     const m = metaShort(r.meta_status)
     return m ? <span className={'meta-st ' + m.tone} title={r.meta_status ?? ''}>{m.label}</span> : <span className="muted">—</span>
@@ -447,7 +480,7 @@ export default function Launches({ rows: allRows, loading, canEdit, update, crea
       : <span className="muted">—</span>
   }
 
-  const activeFilters = [status, type, city, month, startMonth, etime, hasRep, flag, src].filter(Boolean).length + (period !== 'all' ? 1 : 0)
+  const activeFilters = [status, type, city, month, startMonth, etime, hasRep, flag, src, payCfg.enabled && payF].filter(Boolean).length + (period !== 'all' ? 1 : 0)
 
   /** Активні фільтри людською мовою — для шапки експортованих файлів */
   const filterLabels = () => [
@@ -462,19 +495,20 @@ export default function Launches({ rows: allRows, loading, canEdit, update, crea
     hasRep && (hasRep === 'with' ? 'зі звітом' : 'без звіту'),
     period !== 'all' && (period === 'upcoming' ? 'майбутні події' : 'минулі події'),
     flag && (flag === 'not_launched' ? 'не запущено' : 'запущено, без звіту'),
+    payCfg.enabled && payF && `оплата: ${payF === 'due' ? 'до оплати' : PAY_LABEL[payF]}`,
   ].filter(Boolean) as string[]
 
   async function exportAs(fmt: ExportFormat) {
     const file = `zapusky-karabas-${year}-${today}.${fmt}`
     if (fmt === 'csv') {
-      download(file, toCsv(filtered))
+      download(file, toCsv(filtered, payCfg.enabled ? payCfg : undefined))
       logActivity('export.csv', null, { file, rows: filtered.length })
       return
     }
     setExporting(fmt)
     try {
       const ex = await import('../lib/exporters')
-      const meta = { scope: `Таблиця ${LAUNCHES_YEAR}`, filters: filterLabels(), lastSpend: lastSync, lastSales }
+      const meta = { scope: `Таблиця ${LAUNCHES_YEAR}`, filters: filterLabels(), lastSpend: lastSync, lastSales, payments: payCfg.enabled ? payCfg : undefined }
       if (fmt === 'xlsx') await ex.exportXlsx(filtered, meta, file)
       else await ex.exportPdf(filtered, meta, file)
       logActivity(fmt === 'xlsx' ? 'export.xlsx' : 'export.pdf', null, { file, rows: filtered.length })
@@ -485,7 +519,7 @@ export default function Launches({ rows: allRows, loading, canEdit, update, crea
     }
   }
   const resetFilters = () => {
-    setStatus(''); setType(''); setCity(''); setMonth(''); setStartMonth(''); setEtime(''); setHasRep(''); setPeriod('all'); setFlag(''); setSrc(''); setQ('')
+    setStatus(''); setType(''); setCity(''); setMonth(''); setStartMonth(''); setEtime(''); setHasRep(''); setPeriod('all'); setFlag(''); setSrc(''); setPayF(''); setQ('')
   }
 
   const Th = ({ k, children, className, tip }: { k: SortKey; children: React.ReactNode; className?: string; tip?: string }) => (
@@ -507,6 +541,11 @@ export default function Launches({ rows: allRows, loading, canEdit, update, crea
         </div>
         <div className="head-actions">
           <ExportMenu count={filtered.length} busy={exporting} onPick={exportAs} />
+          {payCfg.enabled && (
+            <button className="btn" onClick={() => setShowPay(true)} aria-label="Оплата за запуски" title="Оплата за запуски: виставити рахунок, позначити оплату (за поточними фільтрами)">
+              <Icon name="wallet" /><span className="hide-sm">Оплати</span>
+            </button>
+          )}
           {canEdit && (
             <button
               className={'btn' + (sheetSync ? ' is-busy' : '')}
@@ -612,6 +651,17 @@ export default function Launches({ rows: allRows, loading, canEdit, update, crea
           <option value="with">Є звіт (скріншот)</option>
           <option value="without">Немає звіту</option>
         </select>
+        {payCfg.enabled && (
+          <select value={payF} onChange={e => setPayF(e.target.value as typeof payF)} aria-label="Оплата">
+            <option value="">Оплата: усі</option>
+            <option value="due">До оплати (не оплачено + рахунок)</option>
+            <option value="unpaid">Не оплачено</option>
+            <option value="invoiced">Рахунок виставлено</option>
+            <option value="paid">Оплачено</option>
+            <option value="free">Без оплати</option>
+            <option value="none">Ще не запущено</option>
+          </select>
+        )}
         {flag && (
           <button className="chip" onClick={() => setFlag('')} aria-label="Скинути відмітку">
             {flag === 'not_launched' ? 'Не запущено' : 'Запущено, без звіту'}<Icon name="close" size={14} />
@@ -662,6 +712,25 @@ export default function Launches({ rows: allRows, loading, canEdit, update, crea
             {sums.tix.perTicket ? `≈ ${fmtMoneyCents(sums.tix.perTicket)} реклами на проданий квиток` : `продажі по ${fmtNum(sums.tix.launches)} з ${fmtNum(filtered.length)}`}
           </span>
         </div>
+        {payCfg.enabled && (() => {
+          const p = sums.pay
+          const dueSum = p.unpaid.sum + p.invoiced.sum
+          const billed = dueSum + p.paid.sum
+          return (
+            <button type="button" className="stat-tile st-click" onClick={() => setShowPay(true)} title={[
+              `Не оплачено (без рахунку): ${fmtNum(p.unpaid.n)} запусків · ${fmtPay(p.unpaid.sum, payCfg)}`,
+              `Рахунок виставлено, чекає оплати: ${fmtNum(p.invoiced.n)} · ${fmtPay(p.invoiced.sum, payCfg)}`,
+              `Оплачено: ${fmtNum(p.paid.n)} · ${fmtPay(p.paid.sum, payCfg)}`,
+              p.noRate ? `Без ставки (рахуються як 0): ${fmtNum(p.noRate)}` : null,
+              'Натисніть, щоб виставити рахунок або позначити оплату',
+            ].filter(Boolean).join('\n')}>
+              <span className="st-label">До оплати</span>
+              <b className="st-value">{fmtPay(dueSum, payCfg)}</b>
+              <InfoBar ratio={billed ? p.paid.sum / billed : 0} tone="good" label={`Оплачено ${fmtPay(p.paid.sum, payCfg)} з ${fmtPay(billed, payCfg)}`} />
+              <span className="st-note">{fmtNum(p.unpaid.n)} без рахунку · {fmtNum(p.invoiced.n)} у рахунках{p.invoiced.sum ? ` (${fmtPay(p.invoiced.sum, payCfg)})` : ''}</span>
+            </button>
+          )
+        })()}
       </div>
       <div className="bar-legend" aria-hidden="true">
         <span><i className="sw" /> бюджет використано / період показів минув</span>
@@ -697,6 +766,7 @@ export default function Launches({ rows: allRows, loading, canEdit, update, crea
               <Th k="total_budget" className="num" tip={`Загальний бюджет на весь період, ${curLabel()}`}>Загальний</Th>
               <Th k="spent_usd" className="num" tip={`Фактичні витрати з Meta, ${curLabel()}.\nСмужка — частка використаного бюджету (загального або добовий × дні показів); жовта — перевитрата`}>Витрати META</Th>
               <Th k="tickets_sold" className="num th-wrap" tip={"Продано квитків на подію за звітами Karabas — лише фактично продані.\n«+N» — ще у реалізації (не продані), у вартість квитка не входять.\nСмужка — порівняно з топ-10% продажів серед показаних рядків (повна смужка)"}>Квитків продано</Th>
+              {payCfg.enabled && <th className="c-pay" title={`Оплата за запуск у ${payCfg.currency}: статус і сума`}>Оплата</th>}
               <th className="c-check">Запуск</th>
               <th className="c-check">Звіт</th>
               <th className="c-rep" title="Посилання на групу оголошень в Ads Manager">Кабінет</th>
@@ -739,6 +809,7 @@ export default function Launches({ rows: allRows, loading, canEdit, update, crea
                   <td className="num">{fmtMoney(r.total_budget)}</td>
                   <td className="num">{spentCell(r)}</td>
                   <td className="num">{ticketsCell(r)}</td>
+                  {payCfg.enabled && <td className="c-pay">{payCell(r)}</td>}
                   <td className="c-check" onClick={e => e.stopPropagation()}>
                     <input type="checkbox" checked={r.is_launched} disabled={!canEdit} onChange={e => quick(r, { is_launched: e.target.checked })} aria-label="Запуск" />
                   </td>
@@ -802,6 +873,7 @@ export default function Launches({ rows: allRows, loading, canEdit, update, crea
                   <small>{Math.round((r.spent_usd / budgetOf(r)!.amount) * 100)}% бюджету</small>
                 </div>
               )}
+              {payCfg.enabled && payState(r) !== 'none' && <div className="lcard-pay">{payCell(r)}</div>}
               <div className="lcard-rep">{adsLink(r, true)}{reportBtn(r, true)}</div>
             </li>
           )
@@ -849,7 +921,7 @@ export default function Launches({ rows: allRows, loading, canEdit, update, crea
           }}
           onDuplicate={editing === 'new' ? undefined : () => {
             const { id: _i, row_no: _r, year: _y, created_at: _c, updated_at: _u, adset_id: _a, ads_manager_url: _am, spent_usd: _s, spent_synced_at: _ss, first_impression_date: _f, last_impression_date: _l, adset_end: _ae, tickets_sold: _ts, tickets_detail: _td, tickets_synced_at: _tsa, event_time: _et, event_time_source: _ets, meta_status: _m, meta_comment: _mc, meta_ad_link: _ml, native: _n, ...rest } = nativeLaunch(editing)
-            setNewSeed({ ...rest, is_launched: false, is_reported: false, status: 'в показе', task_date: todayISO(), source: 'app' })
+            setNewSeed({ ...rest, is_launched: false, is_reported: false, status: 'в показе', task_date: todayISO(), source: 'app', pay_status: null, pay_invoice: null, pay_invoiced_at: null, pay_paid_at: null })
             setEditing('new')
           }}
         />
@@ -877,6 +949,22 @@ export default function Launches({ rows: allRows, loading, canEdit, update, crea
             setSyncReport(null)
             setEditing(r)
           }}
+        />
+      )}
+      {showPay && (
+        <PaymentsDialog
+          rows={filtered}
+          cfg={payCfg}
+          canEdit={canEdit}
+          scope={filterLabels().length ? `За фільтрами: ${filterLabels().join(' · ')} · ${fmtNum(filtered.length)} запусків` : `Усі запуски ${LAUNCHES_YEAR} · ${fmtNum(filtered.length)}`}
+          onClose={() => setShowPay(false)}
+          onOpen={id => {
+            const r = rows.find(x => x.id === id)
+            if (!r) return
+            setShowPay(false)
+            setEditing(r)
+          }}
+          updateMany={updateMany}
         />
       )}
       {toast && <div className="toast" role="status">{toast}</div>}

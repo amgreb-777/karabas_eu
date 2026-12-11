@@ -5,6 +5,7 @@ import { Icon } from './Icon'
 import { REPORT_ACCEPT } from './ReportButton'
 import { downloadReport, openReport, uniqueLabel } from '../lib/useReports'
 import { currencySymbol, launchCurrency, nativeLaunch } from '../lib/money'
+import { fmtPay, PAY_LABEL, payAmount, payState, usePayments } from '../lib/payments'
 
 interface Props {
   launch: Launch | null
@@ -49,6 +50,11 @@ const EMPTY: LaunchDraft = {
   last_impression_date: null,
   spent_usd: null,
   meta_comment: '',
+  pay_rate: null,
+  pay_status: null,
+  pay_invoice: '',
+  pay_invoiced_at: null,
+  pay_paid_at: null,
 }
 
 const SRC_SHORT: Record<string, string> = { sheet: 'з таблиці', site: 'з сайту', sales: 'зі звіту продажів', manual: 'вручну' }
@@ -68,6 +74,7 @@ export default function LaunchEditor({ launch, seed, canEdit, suggestions, onClo
   const [err, setErr] = useState<string | null>(null)
   const [copied, setCopied] = useState(false)
   const ro = !canEdit
+  const pay = usePayments()
 
   useEffect(() => setF(initial), [initial])
   useEffect(() => {
@@ -198,6 +205,45 @@ export default function LaunchEditor({ launch, seed, canEdit, suggestions, onClo
               <label className="field span-2"><span>Уточнення бюджету</span><textarea rows={2} {...txt('budget_note')} placeholder="напр. з 10.01 по 20.01, продовжено…" /></label>
             </div>
           </fieldset>
+
+          {pay.enabled && (() => {
+            const st = payState({ pay_status: f.pay_status ?? null, pay_rate: f.pay_rate ?? null, is_launched: !!f.is_launched, first_impression_date: f.first_impression_date ?? null, spent_usd: f.spent_usd ?? null })
+            const amount = payAmount({ pay_status: f.pay_status ?? null, pay_rate: f.pay_rate ?? null, is_launched: !!f.is_launched, first_impression_date: f.first_impression_date ?? null, spent_usd: f.spent_usd ?? null }, pay)
+            return (
+              <fieldset>
+                <legend>Оплата за запуск</legend>
+                <div className="fgrid">
+                  <label className="field"><span>Статус оплати</span>
+                    <select value={f.pay_status ?? ''} disabled={ro} onChange={e => {
+                      const v = (e.target.value || null) as LaunchDraft['pay_status']
+                      setF(p => ({
+                        ...p,
+                        pay_status: v,
+                        // Дата підставляється сьогоднішня — її можна змінити
+                        pay_invoiced_at: v === 'invoiced' && !p.pay_invoiced_at ? todayISO() : p.pay_invoiced_at,
+                        pay_paid_at: v === 'paid' ? p.pay_paid_at || todayISO() : p.pay_paid_at,
+                      }))
+                    }}>
+                      <option value="">Авто: {f.is_launched || f.first_impression_date || (f.spent_usd ?? 0) > 0 ? 'не оплачено' : 'до оплати після запуску'}</option>
+                      <option value="unpaid">{PAY_LABEL.unpaid}</option>
+                      <option value="invoiced">{PAY_LABEL.invoiced}</option>
+                      <option value="paid">{PAY_LABEL.paid}</option>
+                      <option value="free">{PAY_LABEL.free}</option>
+                    </select>
+                  </label>
+                  <label className="field"><span>Ставка, {currencySymbol(pay.currency)}</span>
+                    <input {...num('pay_rate')} placeholder={pay.rate != null ? `${pay.rate} — за замовчуванням` : 'не задано в «Налаштуваннях»'} />
+                  </label>
+                  <label className="field span-2"><span>Рахунок</span><input {...txt('pay_invoice')} placeholder="напр. №12 від 08.10 — запуски з однаковим рахунком об’єднуються" /></label>
+                  <label className="field"><span>Рахунок виставлено</span><input {...date('pay_invoiced_at')} /></label>
+                  <label className="field"><span>Оплачено</span><input {...date('pay_paid_at')} /></label>
+                  <p className="muted small span-2 pay-note">
+                    {st === 'none' ? 'Запуск ще не відбувся — до оплати не рахується.' : st === 'free' ? 'Запуск не оплачується.' : `${PAY_LABEL[st]} · ${amount ? fmtPay(amount, pay) : 'ставку не задано'}`}
+                  </p>
+                </div>
+              </fieldset>
+            )
+          })()}
 
           <fieldset>
             <legend>Завдання та креатив</legend>
