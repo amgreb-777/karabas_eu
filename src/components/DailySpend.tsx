@@ -2,12 +2,15 @@ import { useEffect, useMemo, useState } from 'react'
 import { StackedColumnChart, type StackDatum, type StackSeries } from './Charts'
 import { Icon } from './Icon'
 import { fmtDateTime, fmtNum, fmtUsd, fmtUsdCents, monthLabel } from '../lib/format'
-import { ACCOUNT_ORDER, kyivDay, useDailySpend, type AccountSpend } from '../lib/accountSpend'
+import { kyivDay, useDailySpend, type AccountSpend } from '../lib/accountSpend'
 import ExportMenu, { type ExportFormat } from './ExportMenu'
 import { logActivity } from '../lib/activity'
 import type { MonthlyReport, MonthlyRow } from '../lib/dynamicsExport'
+import { useActiveAccountIds } from '../lib/accounts'
 
-const COLORS = ['var(--acc-1)', 'var(--acc-2)']
+/** Колір закріплений за позицією кабінету в «Налаштуваннях». */
+const COLORS = ['var(--acc-1)', 'var(--acc-2)', 'var(--acc-3)', 'var(--acc-4)']
+const colorAt = (i: number) => COLORS[i] ?? 'var(--cat-other)'
 const WD = new Intl.DateTimeFormat('uk-UA', { weekday: 'short', timeZone: 'UTC' })
 const DM = new Intl.DateTimeFormat('uk-UA', { day: 'numeric', month: 'long', timeZone: 'UTC' })
 const KEEP_MONTHS = 37 // Meta віддає статистику лише за останні 37 місяців
@@ -95,14 +98,16 @@ function rates(total: Totals, slots: Totals[]) {
   }
 }
 
-/** Що показувати: обидва кабінети разом (стовпчики з накопиченням), один кабінет або кабінети поруч. */
-type AccView = 'all' | 'cmp' | (typeof ACCOUNT_ORDER)[number]
-const ACC_VIEWS: { id: AccView; label: string; title: string }[] = [
-  { id: 'all', label: 'Разом', title: 'Обидва кабінети сукупно' },
-  { id: ACCOUNT_ORDER[0], label: 'Кабінет 1', title: 'Лише кабінет 1' },
-  { id: ACCOUNT_ORDER[1], label: 'Кабінет 2', title: 'Лише кабінет 2' },
-  { id: 'cmp', label: 'Кабінети поруч', title: 'Стовпчик кожного кабінету окремо. Порівняння з іншим періодом у цьому режимі вимкнене' },
-]
+/** Що показувати: усі кабінети разом (стовпчики з накопиченням), один кабінет або кабінети поруч. */
+type AccView = 'all' | 'cmp' | string
+function accViews(order: string[]): { id: AccView; label: string; title: string }[] {
+  if (order.length < 2) return []
+  return [
+    { id: 'all', label: 'Разом', title: 'Усі кабінети сукупно' },
+    ...order.map((id, i) => ({ id, label: `Кабінет ${i + 1}`, title: `Лише кабінет ${i + 1}` })),
+    { id: 'cmp', label: 'Кабінети поруч', title: 'Стовпчик кожного кабінету окремо. Порівняння з іншим періодом у цьому режимі вимкнене' },
+  ]
+}
 
 /** Доступні періоди: місяці й роки, за які Meta ще віддає статистику (від найновіших). */
 function usePeriods() {
@@ -153,15 +158,29 @@ export default function DailySpend({ period, onPeriodChange }: { period: string;
   const curYear = today.slice(0, 4)
   const [cmpSel, setCmp] = useState<string>('') // період для порівняння ('' — без порівняння)
   const [acc, setAcc] = useState<AccView>('all')
+  const activeIds = useActiveAccountIds()
+  const main = useDailySpend(period)
+  // Поки налаштування не завантажились — кабінети з даних
+  const order = useMemo(
+    () => activeIds ?? [...new Set((main.rows ?? []).map(r => r.account_id))].sort(),
+    [activeIds, main.rows],
+  )
+  const ACC_VIEWS = accViews(order)
+  const single = order.length === 1
+  // Кабінет прибрали в налаштуваннях — повертаємось до «Разом»
+  useEffect(() => {
+    if (acc !== 'all' && acc !== 'cmp' && activeIds && !activeIds.includes(acc)) setAcc('all')
+    if (acc === 'cmp' && activeIds && activeIds.length < 2) setAcc('all')
+  }, [acc, activeIds])
   // Порівнюємо однакові періоди: місяць з місяцем, рік з роком
   useEffect(() => {
     setCmp(c => (c && (isYear(c) !== isYear(period) || c === period) ? '' : c))
   }, [period])
   // У режимі «кабінети поруч» порівняння періодів вимкнене: інакше 4 стовпчики на день
   const cmp = acc === 'cmp' ? '' : cmpSel
-  const ids: string[] = acc === 'all' || acc === 'cmp' ? [...ACCOUNT_ORDER] : [acc]
+  const ids: string[] = acc === 'all' || acc === 'cmp' ? order : [acc]
   const idsKey = ids.join()
-  const main = useDailySpend(period)
+  const orderKey = order.join()
   const other = useDailySpend(cmp || null)
   // Для прогнозу потрібен останній повний тиждень; на початку місяця він захоплює попередній
   const running0 = period === curMonth || period === curYear
@@ -178,9 +197,9 @@ export default function DailySpend({ period, onPeriodChange }: { period: string;
     const rows = (main.rows ?? []).filter(r => ids.includes(r.account_id))
     const cRows = (other.rows ?? []).filter(r => ids.includes(r.account_id))
     // Колір закріплений за кабінетом, незалежно від того, скільки кабінетів показано
-    const series: StackSeries[] = ACCOUNT_ORDER.map((id, i) => {
+    const series: StackSeries[] = orderKey.split(',').filter(Boolean).map((id, i) => {
       const name = allRows.find(r => r.account_id === id)?.account_name
-      return { key: id, label: `Кабінет ${i + 1}${name ? ` · ${name}` : ''}`, color: COLORS[i] }
+      return { key: id, label: `Кабінет ${i + 1}${name ? ` · ${name}` : ''}`, color: colorAt(i) }
     }).filter(sr => ids.includes(sr.key))
     const charts: Record<Metric, { data: StackDatum[]; compare: (StackDatum | null)[] | null }> = {
       spend: { data: [], compare: cmp ? [] : null },
@@ -274,11 +293,11 @@ export default function DailySpend({ period, onPeriodChange }: { period: string;
       charts,
       running,
       totals: Object.fromEntries(METRICS.map(f => [f, sum(rows, f)])) as Record<Metric, number>,
-      perAccount: ACCOUNT_ORDER.map(id => Object.fromEntries(METRICS.map(f => [f, sum(main.rows ?? [], f, id)])) as Record<Metric, number>),
+      perAccount: orderKey.split(',').filter(Boolean).map(id => Object.fromEntries(METRICS.map(f => [f, sum(main.rows ?? [], f, id)])) as Record<Metric, number>),
       bothSpend: sum(main.rows ?? [], 'spend'),
       cTotals: Object.fromEntries(METRICS.map(f => [f, sum(cSame, f)])) as Record<Metric, number>,
     }
-  }, [main.rows, other.rows, pace.rows, paceMonth, period, cmp, today, curMonth, curYear, idsKey])
+  }, [main.rows, other.rows, pace.rows, paceMonth, period, cmp, today, curMonth, curYear, idsKey, orderKey])
 
   // Дані для експорту — те саме, що на екрані (період, кабінети, порівняння), але з точністю до центів
   const report = useMemo<MonthlyReport | null>(() => {
@@ -318,20 +337,20 @@ export default function DailySpend({ period, onPeriodChange }: { period: string;
       period,
       periodName: periodName(period),
       yearMode: year,
-      scope: acc === 'all' ? 'обидва разом' : acc === 'cmp' ? 'обидва, окремими колонками' : (view.series[0]?.label ?? 'один кабінет'),
-      accounts: ids.length > 1 ? ids.map((_, i) => `Кабінет ${i + 1}`) : [],
+      scope: single ? (view.series[0]?.label ?? 'один кабінет') : acc === 'all' ? 'усі разом' : acc === 'cmp' ? 'усі, окремими колонками' : (view.series[0]?.label ?? 'один кабінет'),
+      accounts: ids.length > 1 ? ids.map(id => `Кабінет ${order.indexOf(id) + 1}`) : [],
       compare: cmp ? { name: periodName(cmp), sameDays: running } : null,
       rows: out,
       forecast: fc ? { value: fc.value, perDay: fc.perDay, from: dm(fc.from), to: dm(fc.to), left: fc.left } : null,
       synced: view.actual?.synced ?? null,
     }
-  }, [main.rows, other.rows, period, cmp, idsKey, acc, today, curMonth, curYear, view.forecast, view.series, view.actual])
+  }, [main.rows, other.rows, period, cmp, idsKey, acc, today, curMonth, curYear, view.forecast, view.series, view.actual, order, single])
 
   const [exporting, setExporting] = useState<ExportFormat | null>(null)
   const [exportErr, setExportErr] = useState<string | null>(null)
   async function exportAs(fmt: ExportFormat) {
     if (!report) return
-    const accPart = acc === 'all' ? '' : acc === 'cmp' ? '-kabinety-poruch' : `-kabinet-${ACCOUNT_ORDER.indexOf(acc) + 1}`
+    const accPart = acc === 'all' ? '' : acc === 'cmp' ? '-kabinety-poruch' : `-kabinet-${order.indexOf(acc) + 1}`
     const file = `dynamika-meta-${period}${accPart}${cmp ? `-vs-${cmp}` : ''}.${fmt}`
     setExporting(fmt)
     setExportErr(null)
@@ -356,8 +375,8 @@ export default function DailySpend({ period, onPeriodChange }: { period: string;
   const name = periodName(period)
   const unit = isYear(period) ? 'по місяцях' : 'по днях'
   const cmpLabel = cmp ? periodName(cmp) : undefined
-  const accIdx = ACCOUNT_ORDER.indexOf(acc as (typeof ACCOUNT_ORDER)[number])
-  const title = accIdx >= 0 ? (view.series[0]?.label ?? `Кабінет ${accIdx + 1}`) : acc === 'cmp' ? 'Кабінети Meta поруч' : 'Обидва кабінети Meta'
+  const accIdx = order.indexOf(acc)
+  const title = accIdx >= 0 || single ? (view.series[0]?.label ?? `Кабінет ${accIdx + 1}`) : acc === 'cmp' ? 'Кабінети Meta поруч' : 'Усі кабінети Meta'
   const split = acc === 'cmp' ? 'кабінети поруч' : accIdx >= 0 ? `лише кабінет ${accIdx + 1}` : 'з розбивкою за кабінетами'
   const pa = view.perAccount
   const byAcc = (f: Metric, fmt: (n: number) => string) => pa.map((v, i) => `К${i + 1}: ${fmt(v[f])}`).join(' · ')
@@ -371,7 +390,7 @@ export default function DailySpend({ period, onPeriodChange }: { period: string;
   const fcName = isYear(period) ? `${period} року` : MONTHS_GEN[Number(period.slice(5, 7)) - 1]
   const rangeText = (r: readonly [number, number] | null, fmt: (n: number) => string) =>
     r ? `${fmt(r[0])} → ${fmt(r[1])} ${isYear(period) ? 'по місяцях' : 'по днях'}` : '\u00a0'
-  const scope = acc === 'cmp' || acc === 'all' ? 'обидва кабінети' : `кабінет ${accIdx + 1}`
+  const scope = single ? 'кабінет' : acc === 'cmp' || acc === 'all' ? 'усі кабінети' : `кабінет ${accIdx + 1}`
 
   return (
     <>
@@ -434,14 +453,16 @@ export default function DailySpend({ period, onPeriodChange }: { period: string;
       <div className="card-head ds-head">
         <h3>{title}, $ <span className="muted small">· {unit}</span></h3>
         <div className="ds-controls">
-          <div className="seg ds-acc" role="group" aria-label="Кабінети">
-            {ACC_VIEWS.map(v => (
-              <button key={v.id} type="button" className={acc === v.id ? 'on' : ''} aria-pressed={acc === v.id} title={v.title} onClick={() => setAcc(v.id)}>{v.label}</button>
-            ))}
-          </div>
+          {ACC_VIEWS.length > 0 && (
+            <div className="seg ds-acc" role="group" aria-label="Кабінети">
+              {ACC_VIEWS.map(v => (
+                <button key={v.id} type="button" className={acc === v.id ? 'on' : ''} aria-pressed={acc === v.id} title={v.title} onClick={() => setAcc(v.id)}>{v.label}</button>
+              ))}
+            </div>
+          )}
           <PeriodPicker period={period} onChange={onPeriodChange} />
           <select className="ds-cmp" value={cmp} onChange={e => setCmp(e.target.value)} aria-label="Порівняти з періодом" disabled={acc === 'cmp'}
-            title={acc === 'cmp' ? 'Порівняння періодів доступне в режимах «Разом» і «Кабінет 1/2»' : undefined}>
+            title={acc === 'cmp' ? 'Порівняння періодів доступне в режимах «Разом» і «Кабінет N»' : undefined}>
             <option value="">{acc === 'cmp' ? 'Порівняння періодів вимкнене' : 'Без порівняння'}</option>
             {cmpOptions.map(p => <option key={p} value={p}>Порівняти з: {periodName(p).toLowerCase()}</option>)}
           </select>
@@ -458,7 +479,7 @@ export default function DailySpend({ period, onPeriodChange }: { period: string;
           />
           {acc === 'cmp' && (
             <span className="ds-cmp-hint muted small">
-              У режимі «Кабінети поруч» порівняння з іншим періодом недоступне — оберіть «Разом» або «Кабінет 1/2».
+              У режимі «Кабінети поруч» порівняння з іншим періодом недоступне — оберіть «Разом» або окремий кабінет.
             </span>
           )}
         </div>
@@ -468,7 +489,7 @@ export default function DailySpend({ period, onPeriodChange }: { period: string;
         <div className="ds-stat">
           <span className="ds-stat-label">Витрачено · {name.toLowerCase()}</span>
           <span className="ds-stat-value">{ready ? fmtUsdCents(t.spend) : '…'}</span>
-          <span className="ds-stat-sub">{!ready ? ' ' : accIdx >= 0 ? `${view.bothSpend ? Math.round((t.spend / view.bothSpend) * 100) : 0}% від обох кабінетів` : byAcc('spend', v => usd0(Math.round(v)))}</span>
+          <span className="ds-stat-sub">{!ready ? ' ' : single ? ' ' : accIdx >= 0 ? `${view.bothSpend ? Math.round((t.spend / view.bothSpend) * 100) : 0}% від усіх кабінетів` : byAcc('spend', v => usd0(Math.round(v)))}</span>
           {cmp && <span className="ds-stat-cmp">{cmpLine('spend', n => usd0(Math.round(n))) ?? 'Порівняння…'}</span>}
         </div>
         <div className="ds-stat">

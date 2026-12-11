@@ -19,11 +19,52 @@ const GRAPH = `https://graph.facebook.com/${Deno.env.get('META_API_VERSION') ?? 
 const CHUNK = 100 // ID груп в одному фільтрі
 const RECENT_DAYS = 14 // минулі події, по яких ще дотягуємо витрати
 
-// Рекламні кабінети за форматом ID групи (як і в посиланнях на Ads Manager)
-const ACCOUNTS: [RegExp, string][] = [
-  [/^1202\d{14}$/, '1065768749678462'],
-  [/^\d{13,14}$/, '2561727168288'],
-]
+/**
+ * Кабінет кожної групи оголошень: з кешу adset_accounts, невідомі — через Graph API (?ids=…&fields=account_id).
+ * Повертає лише групи з активних кабінетів «Налаштувань»; решта — в `unknown` з поясненням.
+ */
+// deno-lint-ignore no-explicit-any
+async function accountsOf(admin: any, ids: string[], token: string) {
+  const { data: accs, error } = await admin.from('ad_accounts').select('id').eq('active', true)
+  if (error) throw new Error('Не вдалося прочитати кабінети з налаштувань: ' + error.message)
+  const active = new Set<string>((accs ?? []).map((a: { id: string }) => a.id))
+  const known = new Map<string, string>()
+  const uniq = [...new Set(ids.filter(id => /^\d+$/.test(id)))]
+  for (let i = 0; i < uniq.length; i += 300) {
+    const { data } = await admin.from('adset_accounts').select('adset_id,account_id').in('adset_id', uniq.slice(i, i + 300))
+    for (const r of (data ?? []) as { adset_id: string; account_id: string }[]) known.set(r.adset_id, r.account_id)
+  }
+  const found: { adset_id: string; account_id: string }[] = []
+  const lookup = async (part: string[]): Promise<void> => {
+    const res = await fetch(`${GRAPH}/?${new URLSearchParams({ ids: part.join(','), fields: 'account_id', access_token: token })}`, { signal: AbortSignal.timeout(30_000) }).catch(() => null)
+    // deno-lint-ignore no-explicit-any
+    const body: any = res ? await res.json().catch(() => null) : null
+    if (res?.ok && body) {
+      for (const id of part) if (body[id]?.account_id) found.push({ adset_id: id, account_id: String(body[id].account_id) })
+      return
+    }
+    // Пакет падає через одну недоступну групу — ділимо навпіл
+    if (part.length > 1 && body?.error?.code !== 190) {
+      const h = Math.ceil(part.length / 2)
+      await lookup(part.slice(0, h))
+      await lookup(part.slice(h))
+    }
+  }
+  const missing = uniq.filter(id => !known.has(id))
+  for (let i = 0; i < missing.length; i += 50) await lookup(missing.slice(i, i + 50))
+  if (found.length) {
+    await admin.from('adset_accounts').upsert(found)
+    for (const f of found) known.set(f.adset_id, f.account_id)
+  }
+  const accOf = new Map<string, string>()
+  const unknown: { id: string; error: string }[] = []
+  for (const id of ids) {
+    const acc = known.get(id)
+    if (acc && active.has(acc)) accOf.set(id, acc)
+    else unknown.push({ id, error: acc ? `Кабінет ${acc} вимкнено або не додано в «Налаштуваннях»` : 'Групу не знайдено в жодному доступному кабінеті' })
+  }
+  return { accOf, unknown }
+}
 
 type Row = { adset_id?: string; spend?: string }
 
@@ -46,14 +87,13 @@ async function graph(url: string): Promise<{ ok: boolean; status: number; body: 
 }
 
 /** Витрати за весь час по групах оголошень: id -> USD (групи без показів у відповідь не потрапляють). */
-async function fetchSpend(ids: string[], token: string) {
+async function fetchSpend(ids: string[], accOf: Map<string, string>, unknown: { id: string; error: string }[], token: string) {
   const spend = new Map<string, number>()
-  const failed: { id: string; error: string }[] = []
+  const failed: { id: string; error: string }[] = [...unknown]
   const byAccount = new Map<string, string[]>()
   for (const id of ids) {
-    const acc = ACCOUNTS.find(([re]) => re.test(id))?.[1]
-    if (!acc) failed.push({ id, error: 'Невідомий рекламний кабінет' })
-    else byAccount.set(acc, [...(byAccount.get(acc) ?? []), id])
+    const acc = accOf.get(id)
+    if (acc) byAccount.set(acc, [...(byAccount.get(acc) ?? []), id])
   }
 
   const jobs: { acc: string; part: string[] }[] = []
@@ -129,12 +169,12 @@ async function fetchAdsets(ids: string[], token: string, deadline: number) {
  * беремо не за весь час, а від уже відомої дати першого показу (мінус тиждень запасу); групи без неї — за весь час.
  * Пакети йдуть паралельно; що не встигло до `deadline` — пропускаємо (дати лишаються як були).
  */
-async function fetchImpressionDays(ids: string[], knownFirst: Map<string, string | null>, token: string, deadline: number) {
+async function fetchImpressionDays(ids: string[], accOf: Map<string, string>, knownFirst: Map<string, string | null>, token: string, deadline: number) {
   const days = new Map<string, { first: string; last: string }>()
   let incomplete = 0
   const byAccount = new Map<string, string[]>()
   for (const id of ids) {
-    const acc = ACCOUNTS.find(([re]) => re.test(id))?.[1]
+    const acc = accOf.get(id)
     if (acc) byAccount.set(acc, [...(byAccount.get(acc) ?? []), id])
   }
   const DAY_CHUNK = 40
@@ -265,10 +305,11 @@ Deno.serve(async req => {
   let impressions: Awaited<ReturnType<typeof fetchImpressionDays>>
   try {
     const timed = <T,>(name: string, p: Promise<T>) => p.finally(() => console.log(`${name}: ${Date.now() - started} ms`))
+    const { accOf, unknown } = await timed('accounts', accountsOf(admin, ids, token))
     ;[result, adsets, impressions] = await Promise.all([
-      timed('spend', fetchSpend(ids, token)),
+      timed('spend', fetchSpend(ids, accOf, unknown, token)),
       timed('adsets', fetchAdsets(ids, token, deadline)),
-      timed('days', fetchImpressionDays(ids, knownFirst, token, deadline)),
+      timed('days', fetchImpressionDays(ids, accOf, knownFirst, token, deadline)),
     ])
   } catch (e) {
     return json({ error: (e as Error).message }, 502)

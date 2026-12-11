@@ -16,10 +16,52 @@ const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { ...cors, 'Content-Type': 'application/json' } })
 
 const GRAPH = `https://graph.facebook.com/${Deno.env.get('META_API_VERSION') ?? 'v26.0'}`
-const ACCOUNTS: [RegExp, string][] = [
-  [/^1202\d{14}$/, '1065768749678462'],
-  [/^\d{13,14}$/, '2561727168288'],
-]
+/**
+ * Кабінет кожної групи оголошень: з кешу adset_accounts, невідомі — через Graph API (?ids=…&fields=account_id).
+ * Повертає лише групи з активних кабінетів «Налаштувань»; решта — в `unknown` з поясненням.
+ */
+// deno-lint-ignore no-explicit-any
+async function accountsOf(admin: any, ids: string[], token: string) {
+  const { data: accs, error } = await admin.from('ad_accounts').select('id').eq('active', true)
+  if (error) throw new Error('Не вдалося прочитати кабінети з налаштувань: ' + error.message)
+  const active = new Set<string>((accs ?? []).map((a: { id: string }) => a.id))
+  const known = new Map<string, string>()
+  const uniq = [...new Set(ids.filter(id => /^\d+$/.test(id)))]
+  for (let i = 0; i < uniq.length; i += 300) {
+    const { data } = await admin.from('adset_accounts').select('adset_id,account_id').in('adset_id', uniq.slice(i, i + 300))
+    for (const r of (data ?? []) as { adset_id: string; account_id: string }[]) known.set(r.adset_id, r.account_id)
+  }
+  const found: { adset_id: string; account_id: string }[] = []
+  const lookup = async (part: string[]): Promise<void> => {
+    const res = await fetch(`${GRAPH}/?${new URLSearchParams({ ids: part.join(','), fields: 'account_id', access_token: token })}`, { signal: AbortSignal.timeout(30_000) }).catch(() => null)
+    // deno-lint-ignore no-explicit-any
+    const body: any = res ? await res.json().catch(() => null) : null
+    if (res?.ok && body) {
+      for (const id of part) if (body[id]?.account_id) found.push({ adset_id: id, account_id: String(body[id].account_id) })
+      return
+    }
+    // Пакет падає через одну недоступну групу — ділимо навпіл
+    if (part.length > 1 && body?.error?.code !== 190) {
+      const h = Math.ceil(part.length / 2)
+      await lookup(part.slice(0, h))
+      await lookup(part.slice(h))
+    }
+  }
+  const missing = uniq.filter(id => !known.has(id))
+  for (let i = 0; i < missing.length; i += 50) await lookup(missing.slice(i, i + 50))
+  if (found.length) {
+    await admin.from('adset_accounts').upsert(found)
+    for (const f of found) known.set(f.adset_id, f.account_id)
+  }
+  const accOf = new Map<string, string>()
+  const unknown: { id: string; error: string }[] = []
+  for (const id of ids) {
+    const acc = known.get(id)
+    if (acc && active.has(acc)) accOf.set(id, acc)
+    else unknown.push({ id, error: acc ? `Кабінет ${acc} вимкнено або не додано в «Налаштуваннях»` : 'Групу не знайдено в жодному доступному кабінеті' })
+  }
+  return { accOf, unknown }
+}
 // Покупки на сайті: беремо перший наявний тип (omni_purchase уже містить пікселеві покупки)
 const PURCHASE = ['omni_purchase', 'purchase', 'offsite_conversion.fb_pixel_purchase']
 
@@ -99,16 +141,17 @@ async function batchStats(admin: Admin, token: string, started: number) {
   const picked = list.filter(r => (r.last_impression_date ?? '') >= active || !synced.has(r.id))
 
   // Група -> запуски (одна група може бути в кількох запусках); групи по кабінетах
+  const { accOf } = await accountsOf(admin, [...new Set(picked.map(r => r.adset_id.trim()))], token)
   const byAdset = new Map<string, Lite[]>()
   for (const r of picked) {
     const id = r.adset_id.trim()
-    if (ACCOUNTS.some(([re]) => re.test(id))) byAdset.set(id, [...(byAdset.get(id) ?? []), r])
+    if (accOf.has(id)) byAdset.set(id, [...(byAdset.get(id) ?? []), r])
   }
   const firstOf = (id: string) => byAdset.get(id)!.map(r => r.first_impression_date ?? '').sort()[0] || ''
   const jobs: { acc: string; part: string[] }[] = []
   const byAccount = new Map<string, string[]>()
   for (const id of byAdset.keys()) {
-    const acc = ACCOUNTS.find(([re]) => re.test(id))![1]
+    const acc = accOf.get(id)!
     byAccount.set(acc, [...(byAccount.get(acc) ?? []), id])
   }
   for (const [acc, ids] of byAccount) {
@@ -227,7 +270,9 @@ Deno.serve(async req => {
   if (!launch) return json({ error: 'Запуск не знайдено' }, 404)
 
   const adset = (launch.adset_id ?? '').trim()
-  const account = ACCOUNTS.find(([re]) => re.test(adset))?.[1]
+  const resolved = /^\d{5,20}$/.test(adset) ? await accountsOf(admin, [adset], token) : null
+  const account = resolved?.accOf.get(adset)
+  const accError = resolved?.unknown[0]?.error ?? 'Невідомий формат ID групи'
   const now = new Date().toISOString()
   const save = async (row: Record<string, unknown>) => {
     const { error } = await admin.from('launch_stats').upsert({ launch_id, adset_id: adset || null, synced_at: now, ...row })
@@ -235,8 +280,8 @@ Deno.serve(async req => {
   }
 
   if (!account) {
-    await save({ error: adset ? 'Невідомий формат ID групи' : 'У запуску немає ID групи' })
-    return json({ ok: false, error: adset ? 'Невідомий формат ID групи' : 'У запуску немає ID групи' })
+    await save({ error: adset ? accError : 'У запуску немає ID групи' })
+    return json({ ok: false, error: adset ? accError : 'У запуску немає ID групи' })
   }
 
   try {

@@ -1,5 +1,5 @@
 // Витрати, покази й кліки за посиланням по рекламних кабінетах Meta по днях (тільки читання).
-// Кабінет 1 — Karabas (старі 13–14-значні ID груп), кабінет 2 — AdsKarabas (ID 1202…).
+// Кабінети — активні з таблиці ad_accounts (сторінка «Налаштування»), у їхньому порядку.
 // Тіло запиту:
 //   {}                      — дані за вчора (плитка «Зараз у показі»);
 //   { "month": "2026-12" }  — по днях за місяць (графік «Витрати по днях»);
@@ -20,7 +20,13 @@ const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { ...cors, 'Content-Type': 'application/json' } })
 
 const GRAPH = `https://graph.facebook.com/${Deno.env.get('META_API_VERSION') ?? 'v26.0'}`
-const ACCOUNTS = ['2561727168288', '1065768749678462']
+/** Активні кабінети з налаштувань робочого простору (сторінка «Налаштування» → таблиця ad_accounts). */
+// deno-lint-ignore no-explicit-any
+async function activeAccounts(admin: any): Promise<string[]> {
+  const { data, error } = await admin.from('ad_accounts').select('id').eq('active', true).order('position').order('id')
+  if (error) throw new Error('Не вдалося прочитати кабінети з налаштувань: ' + error.message)
+  return (data ?? []).map((a: { id: string }) => a.id)
+}
 const TZ = 'Europe/Kyiv'
 const CACHE_MS = 30 * 60_000
 const KEEP_MONTHS = 37 // Meta віддає статистику лише за останні 37 місяців
@@ -72,7 +78,29 @@ Deno.serve(async req => {
   const { data: me } = await admin.from('workspace_members').select('role').eq('user_id', caller.id).maybeSingle()
   if (!me) return json({ error: 'Немає доступу до робочого простору' }, 403)
 
-  const { force, month, year } = await req.json().catch(() => ({}))
+  const { force, month, year, check } = await req.json().catch(() => ({}))
+
+  // Перевірка кабінету зі сторінки «Налаштування»: чи бачить його токен, назва, валюта, бізнес
+  if (check !== undefined) {
+    if (me.role !== 'owner') return json({ error: 'Лише власник може змінювати кабінети' }, 403)
+    if (typeof check !== 'string' || !/^\d{5,20}$/.test(check)) return json({ ok: false, error: 'ID кабінету — лише цифри, без «act_»' })
+    const token = Deno.env.get('META_ACCESS_TOKEN')
+    if (!token) return json({ ok: false, error: 'Не налаштовано доступ до Meta: додайте секрет META_ACCESS_TOKEN у Supabase' })
+    try {
+      const acc = await get(`${GRAPH}/act_${check}?${new URLSearchParams({ fields: 'name,currency,account_status,business{id,name}', access_token: token })}`)
+      return json({ ok: true, account: { id: check, name: acc.name ?? '', currency: acc.currency ?? null, status: acc.account_status ?? null, business_id: acc.business?.id ?? null, business_name: acc.business?.name ?? null } })
+    } catch (e) {
+      return json({ ok: false, error: (e as Error).message })
+    }
+  }
+
+  let ACCOUNTS: string[]
+  try {
+    ACCOUNTS = await activeAccounts(admin)
+  } catch (e) {
+    return json({ error: (e as Error).message }, 500)
+  }
+  if (!ACCOUNTS.length) return json({ ok: false, error: 'Не додано жодного рекламного кабінету — додайте його в «Налаштуваннях»', rows: [] })
   const today = dayIn(TZ)
   const range = month !== undefined || year !== undefined
   let since: string, until: string
@@ -93,7 +121,7 @@ Deno.serve(async req => {
 
   // Кеш: свіжий (30 хв) або завершений місяць, оновлений щонайменше через 3 дні після його кінця
   if (!force) {
-    const { data: cached } = await admin.from('account_spend').select('*').gte('day', since).lte('day', until).order('day')
+    const { data: cached } = await admin.from('account_spend').select('*').in('account_id', ACCOUNTS).gte('day', since).lte('day', until).order('day')
     const rows = (cached ?? []) as Row[]
     // Повнота: за вчора — є рядок по кожному кабінету; за місяць — є кожен день діапазону
     // (хоча б в одному кабінеті; інакше кеш дня з плитки «вчора» видавався б за весь місяць)
@@ -113,6 +141,8 @@ Deno.serve(async req => {
     const perAccount = await Promise.all(
       ACCOUNTS.map(async id => {
         const acc = await get(`${GRAPH}/act_${id}?${new URLSearchParams({ fields: 'name,currency', access_token: token })}`)
+        // Валюта кабінету — з Meta (від неї залежить перерахунок сум у застосунку)
+        if (acc.currency) await admin.from('ad_accounts').update({ currency: acc.currency, updated_at: now }).eq('id', id).neq('currency', acc.currency)
         const out: Row[] = []
         let next: string | null = `${GRAPH}/act_${id}/insights?${new URLSearchParams({
           level: 'account',
