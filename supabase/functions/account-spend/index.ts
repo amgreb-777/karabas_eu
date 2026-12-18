@@ -57,6 +57,12 @@ function floorDay(today: string) {
   d.setUTCMonth(d.getUTCMonth() - KEEP_MONTHS)
   return addDays(d.toISOString().slice(0, 10), 1)
 }
+/** Межа даних робочого простору (workspace_config.data_from, напр. "2026-01-01"): старіше не віддаємо нікому. */
+// deno-lint-ignore no-explicit-any
+async function dataFrom(admin: any): Promise<string> {
+  const { data } = await admin.from('workspace_config').select('value').eq('key', 'data_from').maybeSingle()
+  return typeof data?.value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(data.value) ? data.value : ''
+}
 function monthEnd(month: string) {
   const [y, m] = month.split('-').map(Number)
   return `${month}-${String(new Date(Date.UTC(y, m, 0)).getUTCDate()).padStart(2, '0')}`
@@ -117,6 +123,8 @@ Deno.serve(async req => {
   }
   if (until > today) until = today
   if (since < floorDay(today)) since = floorDay(today)
+  const dataStart = await dataFrom(admin)
+  if (since < dataStart) since = dataStart
   if (since > until) return json({ ok: true, cached: true, rows: [] })
 
   // Кеш: свіжий (30 хв) або завершений місяць, оновлений щонайменше через 3 дні після його кінця

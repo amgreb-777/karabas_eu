@@ -23,6 +23,12 @@ async function activeAccounts(admin: any): Promise<string[]> {
   if (error) throw new Error('Не вдалося прочитати кабінети з налаштувань: ' + error.message)
   return (data ?? []).map((a: { id: string }) => a.id)
 }
+/** Межа даних робочого простору (workspace_config.data_from, напр. "2026-01-01"): старіше не віддаємо нікому. */
+// deno-lint-ignore no-explicit-any
+async function dataFrom(admin: any): Promise<string> {
+  const { data } = await admin.from('workspace_config').select('value').eq('key', 'data_from').maybeSingle()
+  return typeof data?.value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(data.value) ? data.value : ''
+}
 const TZ = 'Europe/Kyiv'
 const CACHE_MS = 30 * 60_000
 const DAY = 86_400_000
@@ -69,7 +75,8 @@ Deno.serve(async req => {
   let until = addDays(last, 6 - weekday(last))
   const now = today()
   if (until > now) until = now
-  if (since > until) return json({ ok: true, cached: true, since, until, rows: [] })
+  const dataStart = await dataFrom(admin)
+  if (since > until || last < dataStart) return json({ ok: true, cached: true, since, until, rows: [] })
 
   // Збережене (PostgREST віддає до 1000 рядків за раз)
   async function cached() {
@@ -94,7 +101,7 @@ Deno.serve(async req => {
       const complete = new Set(rows.map(r => r.day)).size === days
       const fresh = rows.every(r => Date.now() - Date.parse(r.synced_at) < CACHE_MS)
       const settled = rows.every(r => r.synced_at.slice(0, 10) > addDays(until, 3))
-      if (complete && (fresh || settled)) return json({ ok: true, cached: true, since, until, rows })
+      if (complete && (fresh || settled)) return json({ ok: true, cached: true, since, until, rows: rows.filter(r => r.day >= dataStart) })
     }
 
     const token = Deno.env.get('META_ACCESS_TOKEN')
@@ -139,7 +146,7 @@ Deno.serve(async req => {
     // Попутно запам'ятовуємо кабінет кожної групи — для посилань на Ads Manager і оновлення витрат
     const pairs = [...new Map(rows.map(r => [r.adset_id, { adset_id: r.adset_id, account_id: r.account_id }])).values()]
     for (let i = 0; i < pairs.length; i += 1000) await admin.from('adset_accounts').upsert(pairs.slice(i, i + 1000), { onConflict: 'adset_id', ignoreDuplicates: true })
-    return json({ ok: true, cached: false, since, until, rows })
+    return json({ ok: true, cached: false, since, until, rows: rows.filter(r => r.day >= dataStart) })
   } catch (e) {
     const msg = (e as Error).message
     return json(e instanceof MetaError ? { ok: false, error: msg } : { error: msg }, e instanceof MetaError ? 200 : 500)
