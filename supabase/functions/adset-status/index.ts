@@ -15,13 +15,17 @@ const cors = {
 }
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { ...cors, 'Content-Type': 'application/json' } })
-/** Запуск старіший за межу даних (workspace_config.data_from) прихований від усіх — як у правилах доступу бази. */
-// deno-lint-ignore no-explicit-any
-async function launchHidden(admin: any, l: { start_date?: string | null; year?: number | null }): Promise<boolean> {
-  const { data } = await admin.from('workspace_config').select('value').eq('key', 'data_from').maybeSingle()
-  const from = typeof data?.value === 'string' ? data.value : ''
-  const day = l.start_date ?? (l.year ? `${l.year}-01-01` : null)
-  return !!from && !!day && day < from
+/**
+ * Чи бачить учасник запуск. Запит іде від його імені, тож діють ті самі правила доступу бази (RLS):
+ * межа даних робочого простору й обмеження учасника за роками або номерами запусків.
+ */
+async function seesLaunch(jwt: string, id: number): Promise<boolean> {
+  const db = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_ANON_KEY')!, {
+    global: { headers: { Authorization: `Bearer ${jwt}` } },
+    auth: { persistSession: false, autoRefreshToken: false },
+  })
+  const { data } = await db.from('launches').select('id').eq('id', id).maybeSingle()
+  return !!data
 }
 
 const GRAPH = `https://graph.facebook.com/${Deno.env.get('META_API_VERSION') ?? 'v26.0'}`
@@ -91,8 +95,8 @@ Deno.serve(async req => {
   if (status !== 'PAUSED' && status !== 'ACTIVE') return json({ error: 'status має бути PAUSED або ACTIVE' }, 400)
 
   const { data: launch } = await admin.from('launches')
-    .select('id, row_no, source, event_name, city, event_date, adset_id, meta_status, start_date, year').eq('id', launch_id).maybeSingle()
-  if (!launch || await launchHidden(admin, launch)) return json({ error: 'Запуск не знайдено' }, 404)
+    .select('id, row_no, source, event_name, city, event_date, adset_id, meta_status').eq('id', launch_id).maybeSingle()
+  if (!launch || !(await seesLaunch(jwt, launch_id))) return json({ error: 'Запуск не знайдено' }, 404)
   const adset = (launch.adset_id ?? '').trim()
   if (!ADSET_ID.test(adset)) return json({ ok: false, error: adset ? 'Невідомий формат ID групи' : 'У запуску немає ID групи' })
   const launchInfo = { id: launch.id, row_no: launch.row_no, source: launch.source, event_name: launch.event_name, city: launch.city, event_date: launch.event_date }
