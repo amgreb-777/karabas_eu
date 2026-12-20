@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import type { Session } from '@supabase/supabase-js'
 import { supabase } from './supabase'
 import type { Role } from './types'
@@ -13,6 +13,8 @@ import Activity from './pages/Activity'
 import Dynamics from './pages/Dynamics'
 import Help from './pages/Help'
 import Settings from './pages/Settings'
+// Мапа з геоданими завантажується лише при відкритті вкладки
+const SalesMap = lazy(() => import('./pages/SalesMap'))
 import { logSessionStart } from './lib/activity'
 import SetPassword from './pages/SetPassword'
 import { Icon } from './components/Icon'
@@ -21,10 +23,11 @@ import CurrencySwitch from './components/CurrencySwitch'
 import Logo from './components/Logo'
 import TabsNav from './components/TabsNav'
 
-type Tab = 'dashboard' | 'dynamics' | 'launches' | 'team' | 'activity' | 'settings' | 'help'
+type Tab = 'dashboard' | 'dynamics' | 'map' | 'launches' | 'team' | 'activity' | 'settings' | 'help'
 const TABS: { id: Tab; label: string; short?: string; icon: Parameters<typeof Icon>[0]['name'] }[] = [
   { id: 'dashboard', label: 'Дашборд', icon: 'chart' },
   { id: 'dynamics', label: 'Динаміка помісячно', short: 'Динаміка', icon: 'trend' },
+  { id: 'map', label: 'Мапа продажів і реклами', short: 'Мапа', icon: 'map' },
   { id: 'launches', label: 'Запуски', icon: 'table' },
   { id: 'team', label: 'Команда', icon: 'users' },
   { id: 'activity', label: 'Журнал', icon: 'activity' },
@@ -179,6 +182,10 @@ export default function App() {
           <Dashboard rows={data.rows} loading={data.loading} onOpenLaunches={i => go('launches', i ?? null)} />
         ) : current === 'dynamics' ? (
           <Dynamics launches={data.rows} />
+        ) : current === 'map' ? (
+          <Suspense fallback={<div className="splash inline"><div className="spinner" /></div>}>
+            <SalesMap rows={data.rows} loading={data.loading} />
+          </Suspense>
         ) : current === 'launches' ? (
           <>
             {cardId !== null && (
